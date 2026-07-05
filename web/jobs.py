@@ -95,7 +95,6 @@ def _run(job_id: str) -> None:
         username = params["username"]
         engine_path = lab.resolve_engine(None)
         output_dir = lab.default_output_dir(username).expanduser().resolve()
-        output_dir.mkdir(parents=True, exist_ok=True)
 
         settings = lab.AnalysisSettings(
             username=username,
@@ -122,9 +121,10 @@ def _run(job_id: str) -> None:
             time_class=params["time_class"],
             newest_first=True,
         )
-        lab.write_raw_games_pgn(sources, output_dir / "raw_games.pgn")
         if not sources:
             raise lab.UserFacingError("No games matched the requested filters.")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        lab.write_raw_games_pgn(sources, output_dir / "raw_games.pgn")
         _update(job_id, total=len(sources))
 
         def cb(phase: str, done: int, total: int, label: str) -> None:

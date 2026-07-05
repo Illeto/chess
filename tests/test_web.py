@@ -1,3 +1,4 @@
+import os
 import shutil
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from pathlib import Path
 import chess
 
 import blunder_lab as lab
+from blab import progress
 
 try:
     import flask  # noqa: F401
@@ -62,12 +64,20 @@ class WebAppTests(unittest.TestCase):
         self._orig_roots = lab.analysis_roots
         lab.analysis_roots = lambda root=Path("analysis"): [self.tmp]
 
+        # Keep spaced-repetition writes out of the real ~/.blunder_lab DB.
+        self._orig_progress_db = os.environ.get("BLAB_PROGRESS_DB")
+        os.environ["BLAB_PROGRESS_DB"] = str(self.tmp / "progress.db")
+
         self.app = create_app()
         self.client = self.app.test_client()
 
     def tearDown(self) -> None:
         engine_pool.close()
         lab.analysis_roots = self._orig_roots
+        if self._orig_progress_db is None:
+            os.environ.pop("BLAB_PROGRESS_DB", None)
+        else:
+            os.environ["BLAB_PROGRESS_DB"] = self._orig_progress_db
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_index_renders_without_engine_or_network(self) -> None:
@@ -173,6 +183,46 @@ class WebAppTests(unittest.TestCase):
     def test_run_id_path_traversal_rejected(self) -> None:
         self.assertEqual(self.client.get("/api/runs/unknownrun/findings").status_code, 404)
         self.assertEqual(self.client.get("/api/runs/..%2f..%2fetc/findings").status_code, 404)
+
+    def test_grade_records_progress_under_full_username(self) -> None:
+        # Grading falls back to exact-match without an engine, so this runs anywhere.
+        res = self.client.post(
+            f"/api/runs/{self.run_id}/puzzles/0/grade", json={"move": "a1a8"}
+        )
+        self.assertEqual(res.status_code, 200)
+        by_cat = progress.category_progress("test_user")
+        self.assertEqual(sum(v["attempts"] for v in by_cat.values()), 1)
+        # The old buggy keying truncated 'test_user' at the first underscore.
+        self.assertEqual(progress.category_progress("test"), {})
+
+    def test_db_grade_records_progress_for_named_run(self) -> None:
+        from blab import puzzledb
+
+        db = self.tmp / "puzzles.sqlite"
+        puzzledb.build_from_rows(
+            db,
+            [["dbz", "4k3/8/8/8/8/8/4q3/4K2R b - - 0 1", "e2c4 h1h8", "800", "0", "0", "0", "fork", "u", ""]],
+        )
+        original = puzzledb.default_db_path
+        puzzledb.default_db_path = lambda: db
+        try:
+            res = self.client.post(
+                "/api/db/puzzles/dbz/grade",
+                json={"move": "h1h8", "run_id": self.run_id, "category": "allowed_fork"},
+            )
+            self.assertEqual(res.status_code, 200)
+            by_cat = progress.category_progress("test_user")
+            self.assertEqual(by_cat["allowed_fork"]["attempts"], 1)
+
+            # Without a valid run id, nothing is recorded.
+            self.client.post(
+                "/api/db/puzzles/dbz/grade",
+                json={"move": "h1h8", "run_id": "nonexistent_run", "category": "allowed_fork"},
+            )
+            by_cat = progress.category_progress("test_user")
+            self.assertEqual(by_cat["allowed_fork"]["attempts"], 1)
+        finally:
+            puzzledb.default_db_path = original
 
     @unittest.skipUnless(HAVE_FLASK and engine_pool.ready(), "Stockfish not available")
     def test_grade_correct_and_incorrect(self) -> None:

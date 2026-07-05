@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +31,26 @@ class ProgressTests(unittest.TestCase):
         s = self.rec(False)
         self.assertEqual(s["reps"], 0)
         self.assertLessEqual(s["due"] - self.t0, progress.RELEARN_SECONDS)
+
+    def test_wrong_answer_reduces_ease(self) -> None:
+        ease, reps, interval, _due = progress._schedule(2.5, 3, 15.0, False, self.t0)
+        self.assertLess(ease, 2.5)
+        self.assertEqual(reps, 0)
+        self.assertEqual(interval, 0.0)
+        # Ease never drops below the SM-2 floor.
+        floored, *_ = progress._schedule(1.3, 0, 0.0, False, self.t0)
+        self.assertEqual(floored, 1.3)
+
+    def test_default_db_path_env_override(self) -> None:
+        old = os.environ.get("BLAB_PROGRESS_DB")
+        os.environ["BLAB_PROGRESS_DB"] = str(self.db)
+        try:
+            self.assertEqual(progress.default_db_path(), self.db)
+        finally:
+            if old is None:
+                del os.environ["BLAB_PROGRESS_DB"]
+            else:
+                os.environ["BLAB_PROGRESS_DB"] = old
 
     def test_category_progress_counts(self) -> None:
         self.rec(True, fen="A")   # puzzle A, reps 1

@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,7 @@ import chess.pgn
 
 from blab import classify
 from blab import profile as error_profile
+from blab import progress
 from blab import puzzledb
 
 
@@ -41,6 +43,7 @@ STOCKFISH_LATEST_RELEASE_URL = (
 )
 MATE_SCORE = 100_000
 SCRIPT_DIR = Path(__file__).resolve().parent
+RUN_ID_STAMP_RE = re.compile(r"^(.+)_([0-9]{8}_[0-9]{6})$")
 
 
 @dataclass
@@ -779,7 +782,17 @@ def safe_extract_tar(archive: tarfile.TarFile, dest: Path) -> None:
         target = (dest / member.name).resolve()
         if not str(target).startswith(str(dest) + os.sep):
             raise UserFacingError(f"Refusing unsafe tar path: {member.name}")
-    archive.extractall(dest)
+        # A symlink member can redirect a later file write outside dest; the
+        # name check above cannot see that. Stockfish archives are plain files.
+        if member.issym() or member.islnk():
+            raise UserFacingError(f"Refusing tar link member: {member.name}")
+    if hasattr(tarfile, "data_filter"):
+        try:
+            archive.extractall(dest, filter="data")
+        except tarfile.FilterError as exc:
+            raise UserFacingError(f"Refusing unsafe tar member: {exc}") from exc
+    else:
+        archive.extractall(dest)
 
 
 def safe_extract_zip(archive: zipfile.ZipFile, dest: Path) -> None:
@@ -1386,6 +1399,14 @@ def default_output_dir(username: str) -> Path:
     return Path("analysis") / f"{username}_{stamp}"
 
 
+def run_username(run_id: str) -> str:
+    """Username part of a run id ('<username>_<timestamp>'); usernames may contain underscores."""
+    match = RUN_ID_STAMP_RE.match(run_id)
+    if match:
+        return match.group(1)
+    return run_id.partition("_")[0] or run_id
+
+
 def gui_command(args: argparse.Namespace) -> None:
     try:
         import flask  # noqa: F401
@@ -1471,6 +1492,7 @@ def solve_command(args: argparse.Namespace) -> None:
     print(f"Loaded {len(rows)} puzzle(s) from {puzzles_path}")
     print("Enter moves as SAN (Nf3) or UCI (g1f3). Commands: hint, skip, quit.\n")
 
+    username = run_username(puzzles_path.parent.name)
     correct = 0
     attempted = 0
     skipped = 0
@@ -1487,6 +1509,7 @@ def solve_command(args: argparse.Namespace) -> None:
             attempted += 1
             if outcome == "correct":
                 correct += 1
+            record_solve_attempt(username, row, outcome == "correct")
     finally:
         if engine is not None:
             engine.quit()
@@ -1497,6 +1520,20 @@ def solve_command(args: argparse.Namespace) -> None:
         f"Solved {correct}/{attempted} ({accuracy}); "
         f"{skipped} skipped of {len(rows)} total."
     )
+
+
+def record_solve_attempt(username: str, row: Dict[str, str], correct: bool) -> None:
+    """Advance the spaced-repetition schedule; never let it break the solver."""
+    try:
+        progress.record_attempt(
+            username,
+            (row.get("fen") or "").strip(),
+            (row.get("best_move_uci") or "").strip(),
+            (row.get("category") or "").strip(),
+            correct,
+        )
+    except Exception:
+        pass
 
 
 def solve_one(

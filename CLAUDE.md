@@ -109,9 +109,11 @@ SQLite of filtered Lichess puzzles (`install-puzzles` streams `lichess_db_puzzle
 via zstandard, filtering by rating + theme). `aiwriter.py` writes a grounded coaching
 note (provider-pluggable: anthropic/ollama/template, cached under `~/.blunder_lab/`) —
 the model only restates engine-validated facts, never analyses the position.
-`progress.py` is an SM-2 spaced-repetition store at `~/.blunder_lab/progress.db` keyed
-by FEN + best move; grading records an attempt, and `category_progress`/`due_keys`
-drive mastery and due-for-review counts in the GUI.
+`progress.py` is an SM-2 spaced-repetition store at `~/.blunder_lab/progress.db`
+(override via `BLAB_PROGRESS_DB`; tests do) keyed by FEN + best move; grading in the
+GUI **and** the CLI solver records an attempt, and `category_progress`/`due_keys`
+drive mastery and due-for-review counts in the GUI. Progress is keyed by username,
+derived from run ids with `run_username` (usernames may contain underscores).
 
 **Web GUI** (`web/` package; `gui` subcommand lazy-imports Flask). `web/app.py`
 imports `blunder_lab` and is **server-authoritative**: legal moves and grading are
@@ -125,10 +127,13 @@ server-rendered `chess.svg`; the solver uses vendored **cm-chessboard**
 modules, no build step). Beyond the per-puzzle endpoints, the API serves the error
 profile, per-category lessons (own + Lichess-DB drills, due ones first), DB-puzzle
 drills (`/api/db/puzzles/<id>/...`), a coaching note per finding, and spaced-repetition
-progress; grading records an SR attempt. Run-id inputs are validated against
+progress; grading records an SR attempt (DB-drill grades record too when the client
+names a valid run). Run-id inputs are validated against
 `analysis_roots()` to reject path traversal. Web deps are isolated in
 `requirements-web.txt`. Tests live in `tests/` (Flask `test_client` plus pure-logic
-tests for the `blab/` modules; engine-backed tests are guarded by engine availability).
+tests for the `blab/` modules; engine-backed tests are guarded by engine availability;
+`tests/test_blunder_lab.py` pins the analysis POV convention with a scripted engine).
+CI (`.github/workflows/ci.yml`) runs the suite on pushes and PRs.
 
 ## Outputs and conventions
 

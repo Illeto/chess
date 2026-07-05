@@ -136,7 +136,9 @@ async function submit(uci) {
 
   let g;
   try {
-    g = await api(puzUrl(cur(), "grade"), { move: uci });
+    // run_id + category let the server record DB drills in the same
+    // spaced-repetition schedule; the server ignores them for own puzzles.
+    g = await api(puzUrl(cur(), "grade"), { move: uci, run_id: RUN_ID, category: CATEGORY || "" });
   } catch (err) {
     submitting = false;
     board.enableMoveInput(inputHandler, cmColor());
@@ -218,24 +220,28 @@ async function replayLine() {
   const token = ++replayToken;
   const btn = document.getElementById("replay");
   if (btn) btn.disabled = true;
-  let data;
   try {
-    data = await api(puzUrl(cur(), "line"));
-  } catch {
-    return;
-  }
-  const steps = data.steps || [];
-  if (!steps.length) return;
-  board.disableMoveInput();
-  board.removeMarkers();
-  await board.setPosition(data.start_fen, true);
-  if (token !== replayToken) return;
-  for (let k = 0; k < steps.length; k++) {
-    await sleep(850);
+    let data;
+    try {
+      data = await api(puzUrl(cur(), "line"));
+    } catch {
+      return;
+    }
+    const steps = data.steps || [];
+    if (!steps.length) return;
+    board.disableMoveInput();
+    board.removeMarkers();
+    await board.setPosition(data.start_fen, true);
     if (token !== replayToken) return;
-    await board.setPosition(steps[k].fen, true);
-    if (token !== replayToken) return;
-    $("#turn").textContent = `${k + 1}. ${humanizeSan(steps[k].san)}`;
+    for (let k = 0; k < steps.length; k++) {
+      await sleep(850);
+      if (token !== replayToken) return;
+      await board.setPosition(steps[k].fen, true);
+      if (token !== replayToken) return;
+      $("#turn").textContent = `${k + 1}. ${humanizeSan(steps[k].san)}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 

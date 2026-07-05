@@ -86,7 +86,9 @@ def explain(facts: dict, provider: Optional[str] = None, model: Optional[str] = 
 def _anthropic(prompt: str, model: str) -> Optional[str]:
     import anthropic
 
-    client = anthropic.Anthropic()
+    # Notes are generated inside a GUI request handler; keep a slow API from
+    # hanging the page (the template fallback covers any failure).
+    client = anthropic.Anthropic(timeout=30.0, max_retries=1)
     response = client.messages.create(
         model=model,
         max_tokens=300,

@@ -86,6 +86,10 @@ During a puzzle you can type `hint`, `skip`, or `quit`. Use `--no-engine` to
 grade only against the saved best move (no engine needed), or `--accept-cp` to
 loosen/tighten how close to best counts as correct (default 30 centipawns).
 
+Terminal solves feed the same spaced-repetition schedule as the GUI (stored in
+`~/.blunder_lab/progress.db`, or wherever `BLAB_PROGRESS_DB` points), so
+mastery and due-for-review counts stay in sync between the two.
+
 ## Outputs
 
 Each run creates a directory like:

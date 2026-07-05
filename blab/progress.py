@@ -9,6 +9,7 @@ ones you've nailed a few times drift further out. Pure stdlib — no engine, no 
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -19,6 +20,9 @@ RELEARN_SECONDS = 600  # a wrong answer comes due again ~10 minutes out
 
 
 def default_db_path() -> Path:
+    override = os.environ.get("BLAB_PROGRESS_DB")
+    if override:
+        return Path(override).expanduser()
     return Path.home() / ".blunder_lab" / "progress.db"
 
 
@@ -54,6 +58,9 @@ def _connect(db_path: Path) -> sqlite3.Connection:
 def _schedule(ease: float, reps: int, interval: float, correct: bool, now: float):
     """One SM-2 step. Quality is 5 for a correct answer, 2 for a wrong one."""
     quality = 5 if correct else 2
+    # SM-2 adjusts ease on every attempt, so cards you keep missing grow
+    # shorter intervals even after they are relearned.
+    ease = max(1.3, ease + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02)))
     if quality < 3:
         reps = 0
         interval = 0.0
@@ -65,7 +72,6 @@ def _schedule(ease: float, reps: int, interval: float, correct: bool, now: float
             interval = 6.0
         else:
             interval = round(interval * ease, 2)
-        ease = max(1.3, ease + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02)))
     due = now + (interval * 86400 if interval > 0 else RELEARN_SECONDS)
     return ease, reps, interval, due
 

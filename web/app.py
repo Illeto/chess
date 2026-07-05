@@ -30,7 +30,6 @@ GRADE_ACCEPT_CP = 30
 BOARD_SIZE = 420
 TIME_CLASSES = {"bullet", "blitz", "rapid", "daily"}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-RUN_ID_STAMP_RE = re.compile(r"^(.+)_([0-9]{8}_[0-9]{6})$")
 
 
 def create_app() -> Flask:
@@ -71,7 +70,7 @@ def create_app() -> Flask:
             if kind in counts:
                 counts[kind] += 1
         puzzles = read_rows(path / "puzzles.csv")
-        match = RUN_ID_STAMP_RE.match(run_id)
+        match = lab.RUN_ID_STAMP_RE.match(run_id)
         if match:
             username, stamp = match.groups()
         else:
@@ -177,10 +176,15 @@ def create_app() -> Flask:
         due = progress.due_keys(_username(run_id))
 
         def is_due(drill: dict) -> bool:
-            if drill["source"] != "own" or drill["ref"] >= len(rows):
-                return False
-            r = rows[drill["ref"]]
-            return progress.puzzle_key(r.get("fen", ""), r.get("best_move_uci", "")) in due
+            if drill["source"] == "own":
+                if drill["ref"] >= len(rows):
+                    return False
+                r = rows[drill["ref"]]
+                return progress.puzzle_key(r.get("fen", ""), r.get("best_move_uci", "")) in due
+            if drill["source"] == "db":
+                p = puzzledb.get(str(drill["ref"]))
+                return bool(p) and progress.puzzle_key(p["fen"], p["best_uci"]) in due
+            return False
 
         lesson["drills"].sort(key=lambda d: 0 if is_due(d) else 1)
         lesson["due"] = sum(1 for d in lesson["drills"] if is_due(d))
@@ -375,6 +379,20 @@ def create_app() -> Flask:
         correct, detail = engine_pool.grade(
             board, move, row["best_uci"], GRADE_ACCEPT_CP, GRADE_DEPTH
         )
+        # DB drills live in lesson decks alongside own puzzles, so they count
+        # toward the same spaced-repetition schedule. The client names the run
+        # (for the username) and the lesson category; both are validated.
+        run_id = str(data.get("run_id") or "").strip()
+        category = str(data.get("category") or "").strip()
+        if category not in classify.CATEGORIES:
+            category = ""
+        if run_id in run_dirs():
+            try:
+                progress.record_attempt(
+                    _username(run_id), row["fen"], row["best_uci"], category, bool(correct)
+                )
+            except Exception:
+                pass
         try:
             best_san = board.san(chess.Move.from_uci(row["best_uci"]))
         except ValueError:
@@ -434,7 +452,7 @@ def create_app() -> Flask:
 
 def _username(run_id: str) -> str:
     """Run ids are '<username>_<timestamp>'; progress is keyed by username."""
-    return run_id.partition("_")[0]
+    return lab.run_username(run_id)
 
 
 def _as_int(value) -> Optional[int]:
