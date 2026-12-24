@@ -1,105 +1,87 @@
-"""Assemble a lesson for a blunder category: a concept explanation + a drill deck.
+"""What each kind of mistake is, why it happens and what to do about it.
 
-In this milestone the concept text is a curated template per category (the AI writer
-in a later milestone can replace ``concept`` with a tailored version). The drill deck
-is the indices of the user's own puzzles (from puzzles.csv) classified into that
-category, which the GUI solver drills via the existing per-index endpoints.
+Hand-written, for beginners: no centipawns, and nothing about a particular position
+(that is ``notes.py``). ``habit`` is one short line to repeat before moving. Choosing
+which positions to practise is ``training.py``'s job.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import List, Optional
+from typing import Dict
 
-from blab import puzzledb
-from blab.classify import CATEGORY_LABELS
+from blab.models import CATEGORY_LABELS
 
-# Curated, beginner-facing concept per category: what it is, why it happens, the fix.
-CATEGORY_CONCEPTS = {
+CATEGORY_CONCEPTS: Dict[str, Dict[str, str]] = {
+    "walked_into_mate": {
+        "what": "Your move let your opponent force checkmate.",
+        "why": "It is easy to look only at your own plan. Kings get caught when nearby pawns have moved, defenders have left, or there is no square to escape to.",
+        "fix": "Look at every check your opponent could give after your move, and follow each one until your king is safe. If your king has no free square, make one before starting anything else.",
+        "habit": "Before I move: what checks will my opponent have?",
+    },
+    "missed_mate": {
+        "what": "You had a forced checkmate and played something else.",
+        "why": "Checkmates hide among normal-looking moves, and taking a piece often feels like enough.",
+        "fix": "When the enemy king has few squares left, go through all of your checks, even the ones that seem to give up a piece. For each one, count where the king can still go.",
+        "habit": "King short of squares? Try every check first.",
+    },
     "hung_piece": {
-        "what": "You left a piece where your opponent could win it — undefended, or attacked by something cheaper.",
-        "why": "You focused on your own plan and didn't check whether your move left a piece unguarded or attacked.",
-        "fix": "Before you move, scan every one of your opponent's captures. Ask: after my move, is each of my pieces defended or out of reach?",
+        "what": "Your opponent could win one of your pieces and get too little back.",
+        "why": "Either the piece you moved landed on an attacked square, or you missed a threat to a piece somewhere else on the board.",
+        "fix": "After your opponent moves, ask what that move attacks. Before you let go of your own piece, check that every piece you own is protected or out of reach.",
+        "habit": "What is attacked right now, and is it protected?",
     },
     "allowed_fork": {
-        "what": "Your move let the opponent hit two pieces at once (often a knight or queen), so you lose one.",
-        "why": "Undefended pieces, or your king and queen sitting a knight's-jump apart, invite forks.",
-        "fix": "Check your opponent's checks and knight jumps. Keep valuable pieces defended and off the same fork squares.",
+        "what": "Your opponent could attack two of your pieces with one move, and you could only save one.",
+        "why": "Unprotected pieces and an exposed king are the usual targets. Knight jumps are the easiest to miss, because knights reach squares other pieces do not.",
+        "fix": "Look at where each enemy knight, queen and pawn can go next, and ask what it would attack from there. Keep your pieces protecting each other.",
+        "habit": "Can one enemy move hit two of my pieces?",
     },
     "allowed_pin_skewer": {
-        "what": "Your move let the opponent pin or skewer a piece along a line and win material.",
-        "why": "Lining up valuable pieces (especially with your king) on the same rank, file, or diagonal as an enemy rook, bishop, or queen.",
-        "fix": "Avoid putting your king and queen/rook on an open line with an enemy long-range piece. Defend or challenge a pinned piece quickly.",
+        "what": "Your opponent used a line through two of your pieces: the front one could not move without giving up the one behind it.",
+        "why": "This happens when your king, queen or a rook stands on the same line as another of your pieces and an enemy bishop, rook or queen can reach that line.",
+        "fix": "Notice when two of your valuable pieces share a row, column or diagonal. Move one of them away, or block the line, before an enemy piece gets there.",
+        "habit": "Are two of my pieces lined up?",
     },
     "allowed_discovered": {
-        "what": "Your move allowed a discovered attack — the opponent moved one piece to unveil an attack from another.",
-        "why": "An enemy piece was lined up behind one of its own, ready to spring once it stepped aside.",
-        "fix": "Watch for enemy pieces stacked on a line aimed at your king or queen; a discovery is coming when the front piece can move with tempo.",
-    },
-    "walked_into_mate": {
-        "what": "Your move allowed a forced checkmate.",
-        "why": "King safety slipped — open lines to your king, a weak back rank, or too few defenders.",
-        "fix": "When your king looks airy, count attackers vs defenders around it. Make luft to avoid back-rank mates, and meet checks with a defended block.",
+        "what": "Your opponent moved one piece and uncovered an attack from another piece behind it.",
+        "why": "The danger is easy to overlook because the attacking piece itself never moves.",
+        "fix": "Look along the lines of enemy bishops, rooks and queens, past the first piece in the way. If your king, queen or an unprotected piece is at the end, get it off that line.",
+        "habit": "What happens if the piece in between moves?",
     },
     "trade_counting_error": {
-        "what": "You started a capture sequence that loses material — you gave back more than you won.",
-        "why": "Miscounting the order and values in an exchange, especially with several pieces aimed at one square.",
-        "fix": "Before capturing, count the whole sequence with the lowest-value attacker first. Only go in if you come out even or ahead.",
+        "what": "You started a series of captures and gave up more than you got.",
+        "why": "The first capture looks good, but what counts is who is ahead when the captures on that square stop.",
+        "fix": "Count the attackers and defenders of the square. Then play the captures through in your head, cheapest piece first, and add up what each side loses.",
+        "habit": "If I take and they take back, who is ahead?",
     },
     "missed_free_capture": {
-        "what": "Your opponent left a piece hanging and you didn't take it.",
-        "why": "You were following your own plan and missed the free material on offer.",
-        "fix": "Every move, scan the opponent's pieces for anything undefended or attacked by something cheaper — then take it (unless it's a trap).",
+        "what": "Your opponent left a piece you could win, and you did not take it.",
+        "why": "It is easy to keep following your own plan and not notice that the last move left something unprotected.",
+        "fix": "After every enemy move, look at all of your captures. For each one, check whether they can take back. If not, or if you still come out ahead, take it.",
+        "habit": "What can I capture, and can they take back?",
     },
     "missed_tactic": {
-        "what": "A tactic was available — a fork, a winning capture, even mate — and you played something else.",
-        "why": "Forcing moves (checks, captures, threats) weren't on your radar.",
-        "fix": "Look at all your checks and captures first. Most tactics begin with a forcing move you'd otherwise skip past.",
+        "what": "You had a short series of moves that won something, and you missed it.",
+        "why": "The first move often does not take anything itself. It gives a check, or creates a threat your opponent cannot fully answer.",
+        "fix": "Look at your moves in this order: checks, captures, threats. For each one, find your opponent's best answer, then look for your next check or capture.",
+        "habit": "Checks, captures, threats, then everything else.",
+    },
+    "dropped_pawn": {
+        "what": "You lost a pawn, or left one of theirs that you could have won.",
+        "why": "A pawn feels small, so its protection is easy to forget. In long games an extra pawn can become a queen.",
+        "fix": "When you move a piece, check which pawns it was protecting. When an enemy pawn has no protection, see whether you can take it safely.",
+        "habit": "Which pawns does this move leave alone?",
     },
     "positional_other": {
-        "what": "This move lost ground without a clean one-move tactic — a slower positional slip.",
-        "why": "It's about plans more than blunders: piece activity, pawn structure, and king safety.",
-        "fix": "Develop toward the center, keep pawns flexible, and ask 'what is my worst piece, and how do I improve it?'",
+        "what": "Your position got worse, although no piece was lost straight away.",
+        "why": "These moves often use up time, leave a piece doing nothing, or make the king less safe. They are harder to see than a lost piece, so work on the other mistakes first.",
+        "fix": "In the opening, bring out your knights and bishops and castle. Later, find your least useful piece and give it a better square.",
+        "habit": "Which of my pieces is doing the least?",
     },
 }
 
 
-def build_lesson(
-    category: str,
-    puzzle_rows: List[dict],
-    db_path: Optional[Path] = None,
-    target: int = 8,
-) -> dict:
-    """Concept + a drill deck for a category.
-
-    Drills are descriptors ``{"source": "own"|"db", "ref": ...}``: the user's own
-    puzzles first (``ref`` is the puzzles.csv index), then theme-matched Lichess
-    puzzles (``ref`` is a puzzle id) to top the deck up to ``target`` when the user
-    has too few of their own. DB top-up is silently skipped if the DB isn't built.
-    """
-    concept = CATEGORY_CONCEPTS.get(category, CATEGORY_CONCEPTS["positional_other"])
-    own = [
-        i
-        for i, row in enumerate(puzzle_rows)
-        if (row.get("category") or "positional_other") == category
-    ]
-    drills: List[dict] = [{"source": "own", "ref": i} for i in own]
-
-    db_rows: List[dict] = []
-    if len(own) < target:
-        themes = puzzledb.CATEGORY_THEMES.get(category, [])
-        db_rows = puzzledb.query(themes, limit=target - len(own), db_path=db_path)
-        drills += [
-            {"source": "db", "ref": r["puzzle_id"], "theme": r["themes"], "rating": r["rating"]}
-            for r in db_rows
-        ]
-
-    return {
-        "category": category,
-        "label": CATEGORY_LABELS.get(category, category),
-        "concept": concept,
-        "drills": drills,
-        "own_count": len(own),
-        "db_count": len(db_rows),
-        "count": len(drills),
-    }
+def concept(category: str) -> Dict[str, str]:
+    """Label plus what/why/fix/habit. Unknown categories get the general advice."""
+    known = category if category in CATEGORY_CONCEPTS else "positional_other"
+    return {"category": known, "label": CATEGORY_LABELS[known], **CATEGORY_CONCEPTS[known]}

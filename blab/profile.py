@@ -1,105 +1,105 @@
-"""Aggregate classified findings into an impact-ranked error profile.
+"""Rank a player's weaknesses by what they cost: winning chances, not centipawns.
 
-The point of the whole tool: group mistakes by *cause category*, and rank the groups
-by total centipawns lost so the user fixes the biggest leak first. Works on either
-``MoveFinding`` objects or CSV dict rows (anything exposing category/motifs/phase/loss_cp).
+Only study-worthy mistakes count (ten points of winning chances or more, or a missed
+short checkmate); small slips would otherwise drown the ones that decide games.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from typing import Iterable, List
+from typing import Dict, Iterable, List, Mapping
 
-from blab.classify import CATEGORY_LABELS
+from blab.models import CATEGORY_LABELS
 
-# Cap each finding's impact so a handful of forced mates (encoded as ~100000 cp) don't
-# swamp the ranking. ~1000 cp ≈ "lost a decisive amount"; ranking then reflects how
-# *often* a category hurts you, not just a few catastrophic swings.
-IMPACT_CAP_CP = 1000
+STUDY_MIN_LOSS = 10.0
+CATCH_ALL = "positional_other"
+MAX_EXAMPLES = 3
 
 
 def _get(row, key: str):
-    if isinstance(row, dict):
-        return row.get(key)
-    return getattr(row, key, None)
+    return row.get(key) if isinstance(row, Mapping) else getattr(row, key, None)
 
 
-def _as_int(value) -> int:
+def _number(value) -> float:
     try:
-        return int(value)
+        return float(value)
     except (TypeError, ValueError):
-        return 0
+        return 0.0
 
 
-def _split_motifs(value) -> List[str]:
-    if not value:
-        return []
-    return [m.strip() for m in str(value).split(",") if m.strip()]
+def _words(value) -> List[str]:
+    return [word.strip() for word in str(value or "").split(",") if word.strip()]
 
 
-def build_error_profile(rows: Iterable) -> List[dict]:
-    """Return category groups ranked by total centipawns lost (biggest leak first)."""
-    groups: dict = {}
-    total_loss = 0
+def is_study_worthy(row) -> bool:
+    return _number(_get(row, "win_loss")) >= STUDY_MIN_LOSS or _get(row, "category") == "missed_mate"
+
+
+def _game(row):
+    """Whatever identifies the row's game: library id, address, or position in the run."""
+    for key in ("game_id", "game_key", "url"):
+        if _get(row, key):
+            return key, _get(row, key)
+    return "index", str(_get(row, "game_index"))
+
+
+def _example(row) -> Dict[str, object]:
+    keys = (
+        "id", "game_id", "fen", "your_move_san", "best_move_san", "move_number",
+        "user_color", "game_date", "url", "win_loss", "lost_piece", "lost_square",
+    )
+    return {key: _get(row, key) for key in keys if _get(row, key) not in (None, "")}
+
+
+def build_error_profile(rows: Iterable, games: int = 0) -> List[dict]:
+    """Categories ranked by winning chances lost, most costly first.
+
+    Rows may be ``MoveFinding`` objects, CSV rows or library rows. "Quiet mistakes" are
+    a leftover group with no single lesson, so they always come last. With ``games``
+    given, each group also has ``per_game``: winning chances lost per game played.
+    """
+    groups: Dict[str, List[object]] = {}
     for row in rows:
-        category = _get(row, "category") or "positional_other"
-        loss = min(IMPACT_CAP_CP, _as_int(_get(row, "loss_cp")))
-        total_loss += loss
-        group = groups.setdefault(
-            category,
-            {
-                "category": category,
-                "label": CATEGORY_LABELS.get(category, category),
-                "count": 0,
-                "total_loss_cp": 0,
-                "_motifs": Counter(),
-                "_phases": Counter(),
-            },
-        )
-        group["count"] += 1
-        group["total_loss_cp"] += loss
-        for motif in _split_motifs(_get(row, "motifs")):
-            group["_motifs"][motif] += 1
-        phase = _get(row, "phase")
-        if phase:
-            group["_phases"][phase] += 1
+        if is_study_worthy(row):
+            groups.setdefault(_get(row, "category") or CATCH_ALL, []).append(row)
+    total = sum(_number(_get(row, "win_loss")) for members in groups.values() for row in members)
 
     profile: List[dict] = []
-    for group in groups.values():
-        count = group["count"]
-        group["avg_loss_cp"] = round(group["total_loss_cp"] / count) if count else 0
-        group["share"] = (group["total_loss_cp"] / total_loss) if total_loss else 0.0
-        group["motifs"] = group.pop("_motifs").most_common()
-        group["phases"] = group.pop("_phases").most_common()
+    for category, members in groups.items():
+        members.sort(key=lambda row: _number(_get(row, "win_loss")), reverse=True)
+        lost = sum(_number(_get(row, "win_loss")) for row in members)
+        group = {
+            "category": category,
+            "label": CATEGORY_LABELS.get(category, category),
+            "count": len(members),
+            "games_affected": len({_game(row) for row in members}),
+            "win_loss": round(lost, 1),
+            "share": lost / total if total else 0.0,
+            "avg_win_loss": round(lost / len(members), 1),
+            "phases": Counter(_get(row, "phase") for row in members if _get(row, "phase")).most_common(),
+            "motifs": Counter(m for row in members for m in _words(_get(row, "motifs"))).most_common(),
+            "examples": [_example(row) for row in members[:MAX_EXAMPLES]],
+        }
+        if games:
+            group["per_game"] = round(lost / games, 1)
         profile.append(group)
-
-    profile.sort(key=lambda g: (g["total_loss_cp"], g["count"]), reverse=True)
+    profile.sort(key=lambda g: (g["category"] == CATCH_ALL, -g["win_loss"], -g["count"]))
     return profile
 
 
-def _pawns(cp: int) -> str:
-    if cp >= 10000:
-        return "mate-level"
-    return f"{cp / 100:.1f}"
-
-
 def format_profile_lines(profile: List[dict]) -> List[str]:
-    """Markdown lines for the report's Error Profile section."""
+    """Markdown lines for the report's weakness section."""
     if not profile:
         return []
-    lines = [
-        "## Error Profile",
-        "",
-        "Your mistakes by type, ranked by total centipawns lost — fix the top one first:",
-        "",
-    ]
+    lines = ["## Where your games slip away", "", "Most costly first:", ""]
     for rank, group in enumerate(profile, start=1):
-        motifs = ", ".join(name for name, _ in group["motifs"][:3]) or "—"
-        top_phase = group["phases"][0][0] if group["phases"] else "—"
+        times = "once" if group["count"] == 1 else f"{group['count']} times"
+        games = "1 game" if group["games_affected"] == 1 else f"{group['games_affected']} games"
+        phase = group["phases"][0][0] if group["phases"] else ""
         lines.append(
-            f"{rank}. **{group['label']}** — {group['count']} error(s), "
-            f"{_pawns(group['total_loss_cp'])} pawns lost "
-            f"({group['share'] * 100:.0f}%). Motifs: {motifs}. Mostly {top_phase}."
+            f"{rank}. **{group['label']}**: {times} in {games}, "
+            f"{group['share'] * 100:.0f}% of the winning chances you lost"
+            + (f", mostly in the {phase}." if phase else ".")
         )
     lines.append("")
     return lines

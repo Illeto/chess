@@ -1,75 +1,75 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import chess
 
 from blab import progress
 
 
-class ProgressTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.db = Path(tempfile.mkdtemp()) / "p.db"
-        self.t0 = 1_000_000.0
-
-    def rec(self, correct, fen="A", best="a1a2", cat="hung_piece", now=None):
-        return progress.record_attempt(
-            "u", fen, best, cat, correct, db_path=self.db, now=now or self.t0
+def make_old_store(path: Path, rows) -> None:
+    """A v1 progress.db. ``rows``: (username, fen, best_uci, reps, interval_days, due, attempts)."""
+    con = sqlite3.connect(str(path))
+    con.execute(
+        "CREATE TABLE srs (username TEXT NOT NULL, puzzle_key TEXT NOT NULL, category TEXT, "
+        "ease REAL NOT NULL, reps INTEGER NOT NULL, interval_days REAL NOT NULL, "
+        "due REAL NOT NULL, attempts INTEGER NOT NULL, correct INTEGER NOT NULL, "
+        "last_ts REAL NOT NULL, PRIMARY KEY (username, puzzle_key))"
+    )
+    for username, fen, best, reps, interval, due, attempts in rows:
+        con.execute(
+            "INSERT INTO srs VALUES (?, ?, 'hung_piece', 2.6, ?, ?, ?, ?, ?, 1000.0)",
+            (username, progress.puzzle_key(fen, best), reps, interval, due, attempts, reps),
         )
+    con.commit()
+    con.close()
 
-    def test_correct_progression_and_mastery(self) -> None:
-        s1 = self.rec(True)
-        self.assertEqual(s1["reps"], 1)
-        self.assertFalse(s1["mastered"])
-        s2 = self.rec(True)
-        self.assertEqual(s2["reps"], 2)
-        self.assertTrue(s2["mastered"])
-        self.assertGreater(s2["due"], self.t0 + 86400)  # pushed days out
 
-    def test_wrong_resets_and_comes_due_soon(self) -> None:
-        self.rec(True)
-        self.rec(True)
-        s = self.rec(False)
-        self.assertEqual(s["reps"], 0)
-        self.assertLessEqual(s["due"] - self.t0, progress.RELEARN_SECONDS)
+class OldHistoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name) / "old progress.db"
 
-    def test_wrong_answer_reduces_ease(self) -> None:
-        ease, reps, interval, _due = progress._schedule(2.5, 3, 15.0, False, self.t0)
-        self.assertLess(ease, 2.5)
-        self.assertEqual(reps, 0)
-        self.assertEqual(interval, 0.0)
-        # Ease never drops below the SM-2 floor.
-        floored, *_ = progress._schedule(1.3, 0, 0.0, False, self.t0)
-        self.assertEqual(floored, 1.3)
+    def test_key_matches_the_v1_format(self) -> None:
+        self.assertEqual(progress.puzzle_key("A", "a1a2"), "c028d815b1cdfb97881ca441")
 
-    def test_default_db_path_env_override(self) -> None:
-        old = os.environ.get("BLAB_PROGRESS_DB")
-        os.environ["BLAB_PROGRESS_DB"] = str(self.db)
-        try:
+    def test_found_in_any_letter_case_and_left_unchanged(self) -> None:
+        make_old_store(self.db, [("Anna", chess.STARTING_FEN, "e2e4", 2, 6.0, 5000.0, 3)])
+        content = self.db.read_bytes()
+        found = progress.old_history("anna", chess.STARTING_FEN, "e2e4", self.db)
+        self.assertEqual((found["reps"], found["interval_days"], found["attempts"]), (2, 6.0, 3))
+        self.assertIsNone(progress.old_history("bob", chess.STARTING_FEN, "e2e4", self.db))
+        self.assertEqual(self.db.read_bytes(), content)
+
+    def test_found_when_the_best_move_has_changed(self) -> None:
+        make_old_store(
+            self.db,
+            [
+                ("anna", chess.STARTING_FEN, "d2d4", 1, 1.0, 1.0, 1),
+                ("anna", chess.STARTING_FEN, "e2e4", 2, 6.0, 2.0, 2),
+            ],
+        )
+        self.assertEqual(
+            progress.old_history("anna", chess.STARTING_FEN, "e2e4", self.db)["reps"], 2
+        )
+        self.assertIsNotNone(progress.old_history("anna", chess.STARTING_FEN, "g1f3", self.db))
+
+    def test_missing_or_damaged_store_is_no_history(self) -> None:
+        self.assertIsNone(progress.old_history("anna", chess.STARTING_FEN, "e2e4", self.db))
+        self.assertFalse(self.db.exists())
+        self.db.write_bytes(b"not a database at all, just some text")
+        self.assertIsNone(progress.old_history("anna", chess.STARTING_FEN, "e2e4", self.db))
+
+    def test_location(self) -> None:
+        with mock.patch.dict(os.environ, {"BLAB_HOME": "/some/home"}):
+            os.environ.pop("BLAB_PROGRESS_DB", None)
+            self.assertEqual(progress.default_db_path(), Path("/some/home/progress.db"))
+            os.environ["BLAB_PROGRESS_DB"] = str(self.db)
             self.assertEqual(progress.default_db_path(), self.db)
-        finally:
-            if old is None:
-                del os.environ["BLAB_PROGRESS_DB"]
-            else:
-                os.environ["BLAB_PROGRESS_DB"] = old
-
-    def test_category_progress_counts(self) -> None:
-        self.rec(True, fen="A")   # puzzle A, reps 1
-        self.rec(True, fen="A")   # A again -> mastered
-        self.rec(False, fen="B")  # puzzle B, wrong -> due soon
-        cp = progress.category_progress("u", db_path=self.db, now=self.t0 + 700)
-        hp = cp["hung_piece"]
-        self.assertEqual(hp["seen"], 2)
-        self.assertEqual(hp["mastered"], 1)
-        self.assertEqual(hp["due"], 1)        # B is due, A is not
-        self.assertEqual(hp["attempts"], 3)
-
-    def test_due_keys_respects_schedule(self) -> None:
-        self.rec(True, fen="A")   # due ~1 day out
-        self.rec(False, fen="B")  # due ~10 min out
-        self.assertEqual(progress.due_keys("u", db_path=self.db, now=self.t0), set())
-        later = progress.due_keys("u", db_path=self.db, now=self.t0 + 700)
-        self.assertIn(progress.puzzle_key("B", "a1a2"), later)
-        self.assertNotIn(progress.puzzle_key("A", "a1a2"), later)
 
 
 if __name__ == "__main__":

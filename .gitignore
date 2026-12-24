@@ -1,7 +1,13 @@
+# Local results and downloads from checkouts older than 1.0
 analysis/
 engines/
+data/
+
 __pycache__/
 *.pyc
+*.egg-info/
+build/
+dist/
+.venv/
 .DS_Store
 .claude/settings.local.json
-data/
