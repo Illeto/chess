@@ -216,8 +216,10 @@ async function practise(page, player) {
   for (let turn = 0; turn < 80; turn++) {
     await page.waitForSelector(":is(.turn, .outcome, .line, .score):visible");
     if (await page.locator(".score").isVisible()) break;
-    if (await button(page, "Next").count()) {
-      await button(page, "Next").click();
+    const next = await button(page, "Next").elementHandles();
+    if (next.length) {
+      await next[0].click();
+      await page.waitForFunction((node) => !node.isConnected || !node.offsetParent, next[0]); // the next one is loading
     } else if (!wrong) {
       await movePiece(page, card.legal[0]);
       await page.waitForSelector(".outcome, .line");
