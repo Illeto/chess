@@ -137,6 +137,10 @@ class NoteTests(unittest.TestCase):
         text = self.punish(fen, "g5f7", "b5c4 f7h8 g7h8 e1g1 g8f6")
         self.assertEqual(text, "This lets Black win a knight and a bishop for a rook.")
 
+    def test_a_long_bill_is_no_explanation(self) -> None:
+        fen = "2kr3r/pbpp1pp1/1pnq3p/3p1B1R/3P4/4PNP1/PPPQ1PP1/1K1R4 w - - 4 15"
+        self.assertEqual(self.punish(fen, "b1c1", "g7g6 f3e5 g6h5 e5f7 d6f6 f7d8 h8d8 f5d3 d8f8 d2e2"), "")
+
     def test_no_note_says_that_nothing_was_lost(self) -> None:
         for case in CASES:
             self.assertNotIn("not cost material", notes.note(finding(case)))

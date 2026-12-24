@@ -7,6 +7,8 @@ only costs the game that was being looked at.
 
 from __future__ import annotations
 
+import asyncio
+import os
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -138,9 +140,16 @@ def update_player(
         lib.remove_player(player["id"])
         update.player = None
     if engine_broke and not stopped():
+        # Installing it again does not help while this variable names another one.
+        chosen = os.environ.get("STOCKFISH_EXECUTABLE")
+        fix = (
+            f"STOCKFISH_EXECUTABLE is set to {chosen}: check it or remove it"
+            if chosen
+            else "Install it again in Settings"
+        )
         raise UserFacingError(
             "The chess engine keeps stopping, so your games could not be checked. "
-            "Install it again in Settings, then try again. Games that were finished are saved."
+            f"{fix}, then try again. Games that were finished are saved."
         )
     if update.new_games and not stopped():
         report("repeats", 0, 0, "Looking for habits in your openings")
@@ -205,7 +214,7 @@ def _find_repeats(
             )
         finally:
             analysis.quit_engine(engine)
-    except (chess.engine.EngineError, UserFacingError):
+    except (chess.engine.EngineError, asyncio.TimeoutError, UserFacingError):
         return None
     if stopped():
         return None  # a partial list would replace a complete one

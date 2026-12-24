@@ -447,6 +447,8 @@ def punishment(
         return "That is stalemate: the game would end in a draw."
     if reply.event is None or reply.event > 2:
         return ""
+    if min(len(reply.won), len(reply.given)) > 1 and sum(VALUES[p] for p in reply.given) >= VALUES.get(reply.piece, 0):
+        return ""  # a list of pieces on both sides explains nothing
     then = f"play {reply.steps[0].san} and then " if reply.event else ""
     if reply.piece is None:
         return f"This lets {side} {then}get a new {_name(reply.steps[reply.event].move.promotion)}."

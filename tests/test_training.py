@@ -264,7 +264,7 @@ class AnswerTests(TrainingCase):
         shown = training.reveal(self.lib, card)
         self.assertEqual(
             shown["note"],
-            "You reached this position in 5 games and played f3 in 3 of them. "
+            "You reached this position in 5 recent games and played f3 in 3 of them. "
             "That move takes you from about even to worse. e4 is better.",
         )
         self.assertEqual(shown["played_san"], "f3")

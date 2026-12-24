@@ -33,6 +33,7 @@ ALREADY_LOST_CP = -500
 LINE_PLIES = 10
 SOON_PLY = 4  # ... but only a piece that falls by here (the opponent's third move) is named,
 SOON_PAWN_PLY = 2  # and a pawn by here. Plies count from 0.
+STEEP_DROP = 20  # winning chances lost from which even a small loss of material is the reason
 MISSED_PAWN_CP = 50  # a pawn that takes a move to win must show in the evaluation too
 
 
@@ -436,8 +437,21 @@ def classify(
     cost = reply.net + best.net
     gone = best.net < 0 and _falls_anyway(board, your_move, best_line, reply)
     lost_cost = cost if gone else reply.net + max(0, best.net)
-    lost = reply.serious and lost_cost >= min(2, reply.net)
-    missed = best.serious and cost >= min(2, best.net)
+    # Two pieces for a rook, or the queen for a rook and a bishop: one point, but it shows.
+    uneven = (
+        reply.soon
+        and reply.net >= 1
+        and VALUES.get(reply.piece, 0) >= 3
+        and win_loss(cp_before, cp_after) >= STEEP_DROP
+    )
+    lost = (reply.serious or uneven) and lost_cost >= min(2, reply.net)
+    # Taking the same piece the wrong way is not missing it.
+    took_it = (
+        best.event == 0
+        and board.is_capture(your_move)
+        and best.steps[0].move.to_square == your_move.to_square
+    )
+    missed = best.serious and not took_it and cost >= min(2, best.net)
     if reply.soon and reply.piece and lost_cost >= 1:
         result.lost_piece = chess.piece_name(reply.piece)
         if after.piece_type_at(reply.square) == reply.piece:

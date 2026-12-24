@@ -58,13 +58,21 @@ def configure_engine(engine: chess.engine.SimpleEngine, settings: AnalysisSettin
         engine.configure(options)
 
 
+# Far more than a search to these depths needs. Without a time limit python-chess waits for
+# ever for an engine that hangs; with one it gives up ten seconds after that.
+MAX_SECONDS = 30.0
+
+
 def engine_limits(settings: AnalysisSettings) -> Tuple[chess.engine.Limit, chess.engine.Limit]:
     """(quick look, careful look)."""
     if settings.movetime_ms:
         seconds = settings.movetime_ms / 1000
         return chess.engine.Limit(time=seconds), chess.engine.Limit(time=seconds * 4)
     quick = settings.depth or 10
-    return chess.engine.Limit(depth=quick), chess.engine.Limit(depth=max(quick, settings.verify_depth))
+    return tuple(
+        chess.engine.Limit(depth=depth, time=MAX_SECONDS)
+        for depth in (quick, max(quick, settings.verify_depth))
+    )
 
 
 def open_engine(settings: AnalysisSettings) -> chess.engine.SimpleEngine:
@@ -110,8 +118,13 @@ def run_analysis(
             except Exception as exc:  # one odd game must not cost the player the others
                 result = _describe_game(source, settings)
                 result.error = f"{type(exc).__name__}: {exc}"
-                if isinstance(exc, chess.engine.EngineTerminatedError):
+                hung = isinstance(exc, asyncio.TimeoutError)
+                if hung:
+                    result.error = "EngineTimeout: the engine did not answer"
+                    engine.close()
+                elif isinstance(exc, chess.engine.EngineTerminatedError):
                     quit_engine(engine)
+                if hung or isinstance(exc, chess.engine.EngineTerminatedError):
                     engine = open_engine(settings)
             results.append(result)
             if on_game is not None:

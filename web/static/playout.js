@@ -13,6 +13,7 @@ const board = new Board($("#board"), { keys: true });
 const panel = $("#panel");
 let state = null;
 let last = null; // what the latest move did
+let tookBack = false; // only this page knows, until the next move
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, calm() ? 0 : ms));
 
@@ -94,6 +95,7 @@ function render() {
 async function trouble(error) {
   try {
     state = (await get(path)).playout;
+    if (tookBack && state.take_back) state = beforeLast();
     await showBoard();
     render();
   } catch {
@@ -109,6 +111,7 @@ const showBoard = (animate = false) =>
 async function begin() {
   state = (await post(`${path}/start`)).playout;
   last = null;
+  tookBack = false;
   await showBoard();
   render();
 }
@@ -119,9 +122,12 @@ async function giveUp() {
   render();
 }
 
+const beforeLast = () => ({ ...state, ...state.take_back, take_back: null, finished: false, status: "playing" });
+
 /** The last pair of moves goes back; the server learns of it with the next move. */
 async function takeBack() {
-  state = { ...state, ...state.take_back, take_back: null, finished: false, status: "playing" };
+  state = beforeLast();
+  tookBack = true;
   last = null;
   await showBoard(true);
   render();
@@ -136,6 +142,7 @@ async function play(move) {
   try {
     const result = await post(`${path}/move`, { move, history: state.history });
     last = result;
+    tookBack = false;
     state = { ...state, ...result };
     if (result.reply) {
       await pause(350);

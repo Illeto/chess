@@ -137,7 +137,7 @@ def _judge(
     before: Dict[Tuple[str, int], Tuple[int, str, List[chess.Move]]],
 ) -> Optional[dict]:
     """What the move costs, or None if there is nothing to learn from it."""
-    limit = chess.engine.Limit(depth=depth)
+    limit = chess.engine.Limit(depth=depth, time=30)  # the time only matters if it hangs
     color = board.turn
     if (epd, depth) not in before:
         info = engine.analyse(board, limit, game=object())

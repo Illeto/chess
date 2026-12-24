@@ -1,4 +1,5 @@
 import csv
+import asyncio
 import io
 import tempfile
 import unittest
@@ -228,6 +229,24 @@ class RunTests(unittest.TestCase):
             results = self.run_games(ScriptedEngine(SCHOLAR))
         self.assertEqual([bool(r.error) for r in results], [False, True, False])
         self.assertEqual(results[1].opponent, "Other")
+
+    def test_a_hung_engine_is_replaced(self) -> None:
+        class Hung(ScriptedEngine):
+            def analyse(self, board, limit, **kwargs):
+                hung_limits.append(limit)
+                raise asyncio.TimeoutError()
+
+            def close(self):
+                closed.append(self)
+
+        hung_limits, closed = [], []
+        engines = iter([Hung({}), ScriptedEngine(SCHOLAR)])
+        with mock.patch.object(analysis, "open_engine", side_effect=lambda _: next(engines)):
+            results = analysis.run_analysis(settings(), [source(self.PGN % i) for i in (1, 2)])
+        self.assertTrue(results[0].error.startswith("Engine"))
+        self.assertEqual(results[1].error, "")
+        self.assertEqual(len(closed), 1)
+        self.assertIsNotNone(hung_limits[0].time)  # or python-chess waits for ever
 
     def test_stop_keeps_finished_games(self) -> None:
         done = []

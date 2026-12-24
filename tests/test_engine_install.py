@@ -79,6 +79,24 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((self.dest / "thesis.doc").exists())
 
 
+class ResolveTests(unittest.TestCase):
+    def test_our_own_engine_comes_before_the_one_on_the_path(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            other = Path(home) / "other" / "stockfish"
+            own = Path(home) / "engines" / "stockfish" / ei.binary_name()
+            for path in (other, own):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(GOOD)
+                path.chmod(0o755)
+            with mock.patch.dict(os.environ, {"BLAB_HOME": home}), mock.patch.object(
+                ei.shutil, "which", return_value=str(other)
+            ):
+                os.environ.pop("STOCKFISH_EXECUTABLE", None)
+                self.assertEqual(ei.resolve_engine(), own.resolve())
+                os.environ["STOCKFISH_EXECUTABLE"] = str(other)
+                self.assertEqual(ei.resolve_engine(), other.resolve())
+
+
 class AssetTests(unittest.TestCase):
     def test_every_supported_platform_has_an_asset(self) -> None:
         for system, machine, expected in [

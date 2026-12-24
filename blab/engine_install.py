@@ -62,7 +62,11 @@ ProgressFn = Callable[[int, int], None]
 # ---------- finding an engine ----------
 
 def resolve_engine(explicit: Optional[Path] = None) -> Path:
-    """--engine, then $STOCKFISH_EXECUTABLE, then PATH, then our own install."""
+    """--engine, then $STOCKFISH_EXECUTABLE, then our own install, then PATH.
+
+    Our own comes before PATH so that installing it from the app helps when the other one
+    does not work.
+    """
     if explicit:
         engine = Path(explicit).expanduser().resolve()
         if not engine.exists():
@@ -75,14 +79,14 @@ def resolve_engine(explicit: Optional[Path] = None) -> Path:
         if engine.exists():
             return engine
 
-    which = shutil.which("stockfish")
-    if which:
-        return Path(which).resolve()
-
     for root in local_engine_roots():
         local = find_local_engine(root)
         if local:
             return local.resolve()
+
+    which = shutil.which("stockfish")
+    if which:
+        return Path(which).resolve()
 
     raise UserFacingError(
         "The Stockfish chess engine is not installed yet. Install it with:\n"

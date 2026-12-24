@@ -98,8 +98,8 @@ python3 blunder_lab.py solve
 today's practice in the terminal: type a move (`Nf3` or `g1f3`), `hint`, `show`, `skip` or
 `quit`. Add `--help` to any command for its options.
 
-Already have Stockfish? It is found on your `PATH` or in `STOCKFISH_EXECUTABLE`, or name it
-with `analyze --engine /path/to/stockfish`.
+Already have Stockfish? Skip `install-engine`: it is found on your `PATH`. To choose one, set
+`STOCKFISH_EXECUTABLE`, or use `analyze --engine /path/to/stockfish`.
 
 ### Optional extras
 

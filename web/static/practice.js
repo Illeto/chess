@@ -85,10 +85,11 @@ function strip(summary) {
 
 function tally(summary) {
   if (single) return $("#tally").replaceChildren();
-  const position = Math.min(summary.done + 1, summary.total);
+  const states = strip(summary);
+  const position = states.indexOf("now") + 1 || Math.min(summary.done + 1, summary.total);
   return $("#tally").replaceChildren(
-    squares(strip(summary), `${summary.done} of ${summary.total} done`),
-    el("span", { text: `${position} of ${summary.total}` }),
+    squares(states, `${summary.done} of ${summary.total} done`),
+    el("span", { text: card?.again ? "Second look" : `${position} of ${summary.total}` }),
   );
 }
 
@@ -104,6 +105,8 @@ async function next() {
   if (single) return card ? location.assign(comeFrom || page("today")) : open(single, false, mine);
   const { cards, summary } = await get(ofPlayer(listPath));
   if (mine !== turn) return undefined;
+  // The list can change until the first answer, for example while games are still coming in.
+  session.order = session.order.filter((id) => session.results[id] || cards.some((other) => other.id === id));
   for (const { id } of cards) if (!session.order.includes(id)) session.order.push(id);
   const waiting = cards.filter(({ id }) => !later.has(id));
   const item = waiting.find(({ id }) => !card || id !== card.id) || waiting[0];
@@ -165,12 +168,16 @@ function ask() {
 }
 
 async function hint() {
+  const mine = turn;
+  const { id, step, fen, side } = card;
   try {
-    hinted = await post(ofPlayer(`cards/${card.id}/hint`), { step: card.step });
-    remember(card.id, "late", { fen: card.fen, side: card.side });
+    const found = await post(ofPlayer(`cards/${id}/hint`), { step });
+    remember(id, "late", { fen, side });
+    if (mine !== turn) return; // moved on while it was on its way
+    hinted = found;
     ask();
   } catch (error) {
-    trouble(error);
+    if (mine === turn) trouble(error);
   }
 }
 

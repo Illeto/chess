@@ -478,5 +478,53 @@
   "motifs": "",
   "lost": "",
   "what": "Na5 makes your position worse. White's best answer is Nxe5."
+ },
+ {
+  "fen": "r2q3r/3b1k2/2p1p1p1/1pPpbpP1/p2P1P2/4P3/PPQN3R/5RK1 w - - 0 30",
+  "move": "f4e5",
+  "best_line": "d4e5 h8h2 g1h2 d8a5 h2g3 a8h8 c2c1 f7e7 d2f3 a5b4",
+  "reply_line": "h8h2 g1h2 d8g5 f1f3 a8h8 f3h3 h8h3 h2h3 g5g1 c2d3",
+  "cp_before": 95,
+  "cp_after": -547,
+  "category": "positional_other",
+  "motifs": "",
+  "lost": "",
+  "what": "fxe5 makes your position worse. Black's best answer is Rxh2."
+ },
+ {
+  "fen": "3q1k1r/3n3p/7n/p5pQ/2B5/2b1N3/2r2PPP/1R2K2R w - - 0 25",
+  "move": "e1d1",
+  "best_line": "e1f1 c2d2 h5h6 c3g7 h6c6 d7e5 c6c5 f8e8 c4e2 h8f8",
+  "reply_line": "d7f6 d1c2 f6h5 c2c3 h5f6 b1b5 f6e4 c3c2 e4d6 h1d1",
+  "cp_before": 233,
+  "cp_after": -569,
+  "category": "allowed_discovered",
+  "motifs": "discoveredAttack",
+  "lost": "queen h5",
+  "what": "After Kd1, Black plays Nf6+, uncovering a check while the moved piece attacks your queen on h5, and wins your queen on h5 for a rook and a bishop."
+ },
+ {
+  "fen": "r2qkb1r/ppp2pp1/4pn1p/3p1b2/1n1P1B2/2P1PN2/PP1NBPPP/R2Q1RK1 b kq - 0 8",
+  "move": "b4c2",
+  "best_line": "b4c6 e2b5 f8d6 f3e5 d6e5 f4e5 e8g8 b5c6 b7c6 d1a4",
+  "reply_line": "a1c1 f8d6 c1c2 f5c2 d1c2 e8g8 g2g3 a8c8 g1g2",
+  "cp_before": -56,
+  "cp_after": -599,
+  "category": "hung_piece",
+  "motifs": "",
+  "lost": "knight c2",
+  "what": "After Nc2, White plays Rc1 and wins a knight and a bishop for a rook next: Rc1 Bd6 Rxc2."
+ },
+ {
+  "fen": "r2r4/5pk1/p4Npp/1p6/n2B4/P7/B1P5/R5K1 w - - 8 38",
+  "move": "c2c3",
+  "best_line": "d4e5 a8a7 a2b3 a7e7 f6h5 g7f8 e5g7 f8g8 g7f6 g8f8",
+  "reply_line": "d8d4 c3d4 g7f6 a1f1 f6g5 g1h2 f7f5 f1g1 g5f6 g1c1",
+  "cp_before": 9,
+  "cp_after": -406,
+  "category": "hung_piece",
+  "motifs": "hangingPiece",
+  "lost": "bishop d4",
+  "what": "After c3, Black plays Rxd4 and wins a knight and a bishop for a rook."
  }
 ]

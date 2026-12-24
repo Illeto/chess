@@ -81,6 +81,10 @@ After a wrong answer the page shows only the opponent's first move, so the text 
 only if it falls to that move or the opponent's next one. Otherwise it says that there is a
 better move.
 
+A small settled loss (two pieces for a rook, a queen for rook and bishop) also counts as a lost
+piece when the move cost 20 points or more. Taking the right piece with the wrong one is not
+"missed": it is a quiet mistake.
+
 ## Puzzles
 
 `puzzle_type`: `win` (best beats second best by >= 10 points and mates or nets >= 2),
@@ -114,6 +118,10 @@ One folder (`~/.blunder_lab`, `BLAB_HOME`). `uv`-friendly package with a `blunde
 `Start Blunder Lab.command` / `.bat` / `.sh` launchers. First-run page: install engine
 (button, progress), username, site (Chess.com or Lichess), go. Bundled CC0 Lichess starter
 pack. GPL-3.0-or-later, matching python-chess. Server answers only to its own host names.
+
+Engine used: `--engine`, `$STOCKFISH_EXECUTABLE`, the app's own install, then `PATH`, so that
+"Install it again" always helps. Every search has a time limit, because python-chess otherwise
+waits for ever for an engine that hangs.
 
 ## Interfaces between modules
 

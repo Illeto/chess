@@ -846,7 +846,7 @@ def _note(card: dict, finding: Optional[dict], repeat: Optional[dict]) -> str:
             notes.standing(repeat.get(key, 0)) for key in ("eval_before_cp", "eval_after_cp")
         )
         parts.append(
-            f"You reached this position in {repeat['times_reached']} games and played "
+            f"You reached this position in {repeat['times_reached']} recent games and played "
             f"{repeat['move_san']} in {repeat['count']} of them."
         )
         if before != after:

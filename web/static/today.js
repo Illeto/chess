@@ -23,9 +23,11 @@ async function practice() {
     return;
   }
   const { total, done, remaining } = summary;
-  const due = cards.filter((card) => card.state === "due").length;
-  const again = cards.filter((card) => card.state === "again").length;
-  const own = cards.filter((card) => card.source !== "lichess").length;
+  const state = (name) => cards.filter((card) => card.state === name);
+  const due = state("due").length;
+  const again = state("again").length;
+  const puzzles = state("new").filter((card) => card.source === "lichess").length;
+  const own = state("new").length - puzzles;
   const states = Array.from({ length: total }, (_, i) => (i < done ? "good" : i === done ? "now" : ""));
   const strip = squares(states, `${done} of ${total} done`);
 
@@ -52,8 +54,8 @@ async function practice() {
   const parts = [];
   if (again) parts.push(`${again} you missed earlier today`);
   if (due) parts.push(`${due} due for another look`);
-  const fresh = own - due - again;
-  if (fresh > 0) parts.push(`${fresh} new from your own games`);
+  if (own) parts.push(`${own} new from your own games`);
+  if (puzzles) parts.push(count(puzzles, "Lichess puzzle"));
   hero.replaceChildren(
     el("div", null,
       el("h1", { text: done ? `${count(remaining, "position")} to go` : `${count(remaining, "position")} for today` }),

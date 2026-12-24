@@ -103,8 +103,21 @@ async function look(page, name) {
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 
+/** The middle of a square, once the board has stopped turning and drawing itself. */
 async function square(page, name) {
-  const box = await page.locator(`#board rect[data-square="${name}"]`).boundingBox();
+  let box = null;
+  let before = "";
+  for (let i = 0; i < 40; i++) {
+    box = await page.evaluate((wanted) => {
+      const node = document.querySelector(`#board rect[data-square="${wanted}"]`);
+      const { x, y, width, height } = node?.getBoundingClientRect() || {};
+      const drawn = document.querySelectorAll("#board [data-piece]").length;
+      return node && drawn ? { x, y, width, height, drawn } : null;
+    }, name);
+    if (box && JSON.stringify(box) === before) break;
+    before = JSON.stringify(box);
+    await page.waitForTimeout(120);
+  }
   return [box.x + box.width / 2, box.y + box.height / 2];
 }
 
@@ -227,6 +240,23 @@ async function practise(page, player) {
   await look(page, "practice-summary");
 }
 
+/** A hint that arrives after the position was skipped belongs to that one, not to the next. */
+async function lateHint(page, player) {
+  await page.route(/\/hint$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  await page.goto(`${base}/p/${player}/practice`);
+  await page.waitForSelector(".turn");
+  const answered = page.waitForResponse(/\/hint$/);
+  await button(page, "Hint").click();
+  await button(page, "Skip").click();
+  await answered;
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator(".notice.hint").count(), 0, "no hint for another position");
+  await page.unrouteAll();
+}
+
 /** The board by keyboard, and a pawn that promotes: on a position made for this. */
 async function promote(page, player) {
   const { cards } = await (await fetch(`${base}/api/players/${player}/today`)).json();
@@ -310,6 +340,13 @@ async function playOut(page, player) {
     await button(page, "Take back").click();
     await page.waitForFunction(() => ![...document.querySelectorAll("#actions button")].some((b) => b.textContent === "Take back"));
     await page.waitForSelector("h2:text-is('Your move')");
+    const played = await page.locator("#tally").textContent();
+    await page.route(/\/move$/, (route) => route.fulfill({ status: 409, json: { error: "Only a test.", code: "test" } }));
+    await page.fill("#typed", playout.legal[0]);
+    await page.keyboard.press("Enter");
+    await page.getByText("Only a test.").waitFor();
+    assert.equal(await page.locator("#tally").textContent(), played, "a refused move does not undo the take-back");
+    await page.unrouteAll();
   }
   await look(page, "playout");
 }
@@ -415,6 +452,7 @@ async function main() {
     const player = await step("setup with a PGN file", () => setUp(desktop, home));
     const animated = await openPage(browser, "desktop", { reducedMotion: "no-preference" });
     await step("next while the line plays", () => nextDuringTheLine(animated, player));
+    await step("a late hint", () => lateHint(animated, player));
     await step("practice", () => practise(desktop, player));
     await step("promotion and keyboard", () => promote(desktop, player));
     for (const [name, page] of [["desktop", desktop], ["phone", phone]]) {
