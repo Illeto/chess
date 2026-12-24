@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}My games | Blunder Lab{% endblock %}
+{% block main %}
+<h1>My games</h1>
+<form class="filters" id="filters">
+  <label class="field"><span>Result</span>
+    <select name="result">
+      <option value="">All</option><option value="win">Won</option><option value="loss">Lost</option><option value="draw">Drawn</option>
+    </select>
+  </label>
+  <label class="field"><span>Speed</span>
+    <select name="time_class">
+      <option value="">All</option><option value="rapid">Rapid</option><option value="blitz">Blitz</option><option value="bullet">Bullet</option><option value="classical">Classical</option><option value="daily">Daily</option>
+    </select>
+  </label>
+  <label class="field"><span>You played</span>
+    <select name="side">
+      <option value="">Both</option><option value="white">White</option><option value="black">Black</option>
+    </select>
+  </label>
+  <label class="field grow"><span>Opponent or opening</span>
+    <input type="search" name="search" maxlength="100" autocomplete="off">
+  </label>
+</form>
+<p class="quiet" id="total" role="status"></p>
+<ul class="games" id="games"></ul>
+<div id="more"></div>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='games.js') }}"></script>{% endblock %}

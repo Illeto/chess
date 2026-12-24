@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Add a player' if players else 'Welcome' }} | Blunder Lab{% endblock %}
+{% block body_class %}narrow-page{% endblock %}
+{% block main %}
+<section id="ask">
+  <h1>{{ 'Add a player' if players else 'Find the mistakes that cost you games' }}</h1>
+  <p class="lead">Blunder Lab looks through your recent games and turns your own big mistakes into short daily practice. Everything stays on this computer.</p>
+  <form id="start-form" novalidate>
+    <div id="start-error" class="notice bad" role="alert" hidden></div>
+    <fieldset class="choice" id="site-choice">
+      <legend>Where do you play?</legend>
+      <label><input type="radio" name="site" value="chesscom" checked> Chess.com</label>
+      <label><input type="radio" name="site" value="lichess"> Lichess</label>
+    </fieldset>
+    <label class="field" for="username"><span id="username-label">Your Chess.com username</span>
+      <input id="username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="100" required>
+    </label>
+    <details class="options" id="options">
+      <summary>Options</summary>
+      <label class="field"><span>How many games</span>
+        <select name="max_games">
+          <option value="10">Newest 10</option>
+          <option value="25" selected>Newest 25</option>
+          <option value="50">Newest 50</option>
+          <option value="100">Newest 100</option>
+        </select>
+      </label>
+      <label class="field"><span>Which games</span>
+        <select name="time_class">
+          <option value="">All</option>
+          <option value="rapid">Rapid</option>
+          <option value="blitz">Blitz</option>
+          <option value="bullet">Bullet</option>
+          <option value="classical">Classical</option>
+          <option value="daily">Daily</option>
+        </select>
+      </label>
+      <label class="field"><span>How closely to look</span>
+        <select name="thoroughness">
+          <option value="quick">Quick</option>
+          <option value="normal" selected>Normal, about 5 seconds a game</option>
+          <option value="deep">Thorough, takes a few times longer</option>
+        </select>
+      </label>
+      <label class="field"><span>Or use a file with your games (PGN)</span>
+        <input type="file" id="pgn" name="pgn" accept=".pgn,.txt">
+      </label>
+    </details>
+    <button class="button primary big" id="start" type="submit">Find my mistakes</button>
+    <p class="quiet" id="engine-note" hidden>The first time, this also downloads Stockfish, the free chess engine that checks your moves (about 80 MB).</p>
+  </form>
+</section>
+<section id="work" hidden>
+  <h1 id="work-title" tabindex="-1">Looking through your games</h1>
+  <ol class="stages" id="stages"></ol>
+  <div id="work-problem"></div>
+  <div class="actions" id="work-actions"></div>
+  <h2 id="found-title" hidden>Finished games</h2>
+  <ul class="ticker" id="found"></ul>
+</section>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='setup.js') }}"></script>{% endblock %}

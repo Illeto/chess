@@ -1,0 +1,6 @@
+# Keep line endings right whatever the machine: cmd.exe needs CRLF, sh needs LF.
+* text=auto
+*.bat text eol=crlf
+*.sh text eol=lf
+*.command text eol=lf
+*.gz binary

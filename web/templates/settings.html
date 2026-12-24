@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Settings | Blunder Lab{% endblock %}
+{% set page = 'settings' %}
+{% block main %}
+<h1>Settings</h1>
+<section class="setting">
+  <h2>Players</h2>
+  <ul class="rows" id="players"></ul>
+  <p><a class="button" href="/setup">Add a player</a></p>
+</section>
+<section class="setting">
+  <h2>Chess engine</h2>
+  <p>Stockfish checks your moves. It runs on this computer.</p>
+  <div id="engine"></div>
+</section>
+<section class="setting">
+  <h2>Puzzles</h2>
+  <p>When your own games do not fill a practice session, puzzles from Lichess for the same weakness do.</p>
+  <div id="puzzles"></div>
+</section>
+<section class="setting" id="old" hidden>
+  <h2>Older analyses</h2>
+  <p>These were made with an earlier version of Blunder Lab. Bringing them in means looking at the games again, about 5 seconds each.</p>
+  <ul class="rows" id="old-runs"></ul>
+  <div id="old-progress"></div>
+</section>
+<p class="quiet" id="version"></p>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <div class="actions">
+    <button class="button danger" type="button" id="confirm-yes"></button>
+    <button class="button" type="button" id="confirm-no">Keep it</button>
+  </div>
+</dialog>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='settings.js') }}"></script>{% endblock %}

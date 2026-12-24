@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Win it this time | Blunder Lab{% endblock %}
+{% block body_class %}focus{% endblock %}
+{% block body_data %} data-playout-id="{{ playout_id }}"{% endblock %}
+{% block head %}{% include "_board.html" %}{% endblock %}
+{% block header %}
+<header class="slim">
+  <a class="back" href="/p/{{ player.id }}/today">Today</a>
+  <h1>Win it this time</h1>
+  <div class="tally" id="tally"></div>
+</header>
+{% endblock %}
+{% block main %}
+<div class="table" id="table">
+  <div class="board-box"><div class="board" id="board"></div></div>
+  <section class="panel" aria-label="Position">
+    <div class="panel-text" id="panel" tabindex="-1"></div>
+    <p class="visually-hidden" id="say" role="status" aria-live="polite"></p>
+    <form class="type-move" id="type-move" autocomplete="off" hidden>
+      <label for="typed">Type a move</label>
+      <input id="typed" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Nf3 or g1f3">
+      <button class="button" type="submit">Play it</button>
+    </form>
+    <div class="actions pinned" id="actions"></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='playout.js') }}"></script>{% endblock %}

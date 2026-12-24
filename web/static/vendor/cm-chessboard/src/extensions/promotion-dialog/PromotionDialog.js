@@ -143,14 +143,14 @@ export class PromotionDialog extends Extension {
         if (this.state.displayState === DISPLAY_STATE.shown) {
             const squareWidth = this.chessboard.view.squareWidth
             const squareHeight = this.chessboard.view.squareHeight
+            // Blunder Lab: starts exactly on the promotion square, see VENDOR.md
             const squareCenterPoint = this.chessboard.view.squareToPoint(this.state.dialogParams.square)
-            squareCenterPoint.x = squareCenterPoint.x + squareWidth / 2
-            squareCenterPoint.y = squareCenterPoint.y + squareHeight / 2
             this.turned = false
             const rank = parseInt(this.state.dialogParams.square.charAt(1), 10)
             if (this.chessboard.getOrientation() === COLOR.white && rank < 5 ||
                 this.chessboard.getOrientation() === COLOR.black && rank >= 5) {
                 this.turned = true
+                squareCenterPoint.y = squareCenterPoint.y + squareHeight
             }
             const turned = this.turned
             const offsetY = turned ? -4 * squareHeight : 0

@@ -1,0 +1,5 @@
+{# Styles for pages with a full chessboard. #}
+{% for file in ['chessboard.css', 'extensions/markers/markers.css', 'extensions/arrows/arrows.css', 'extensions/promotion-dialog/promotion-dialog.css'] %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/cm-chessboard/assets/' ~ file) }}">
+{% endfor %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='board.css') }}">

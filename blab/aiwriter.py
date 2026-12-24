@@ -1,10 +1,12 @@
-"""Plain-language coaching notes for a flagged move.
+"""Optional AI rewording of a coaching note.
 
-Research shows LLMs are unreliable at chess from a FEN, so the model never analyzes
-the position: Stockfish + the classifier already produced the verdict, and this module
-only *verbalizes* those validated facts. The prompt hard-constrains the model to the
-supplied facts. Provider-pluggable (Anthropic default, local Ollama, or a deterministic
-template fallback), and every result is cached to disk so each note costs at most once.
+Language models are unreliable at chess from a FEN, so the model never sees the
+position. It gets the facts ``notes.py`` proved on the board and may only reword them.
+With no provider, or when one fails, the deterministic note is used as it is.
+
+Results are cached on disk, so a note costs at most one request. Failures are
+remembered for a few minutes, so a provider that is down is waited for once and not on
+every page.
 """
 
 from __future__ import annotations
@@ -12,26 +14,39 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+import time
 import urllib.request
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Dict, Mapping, Optional, Tuple
 
-from blab.lessons import CATEGORY_CONCEPTS
-from blab.classify import CATEGORY_LABELS
+from blab import notes, paths
 
 DEFAULT_MODEL = "claude-haiku-4-5"
 OLLAMA_MODEL = "qwen3:8b"
-CACHE_DIR = Path.home() / ".blunder_lab" / "ai_cache"
+OLLAMA_URL = "http://localhost:11434/api/generate"
+ANTHROPIC_TIMEOUT = 15.0
+OLLAMA_TIMEOUT = 45.0
+RETRY_AFTER_SECONDS = 300.0
 
 SYSTEM = (
-    "You are a warm, encouraging chess coach writing for a beginner (~500 Elo). "
+    "You are a warm, encouraging chess coach writing for a beginner. "
     "You are given FACTS about a single move that a chess engine already analysed. "
     "Write 2-3 short, plain-English sentences that explain the mistake and the better "
     "idea so the student understands the pattern. CRITICAL RULES: use ONLY the facts "
     "provided; never invent or mention a move, square, threat, piece, or evaluation "
     "that is not in the facts; do not analyse the position yourself; avoid jargon that "
-    "the facts do not use. Be concrete and kind."
+    "the facts do not use; do not mention an engine or give numeric scores. "
+    "Be concrete and kind."
 )
+
+# Failed provider or note -> when it may be tried again (monotonic clock).
+_retry_at: Dict[str, float] = {}
+_retry_lock = threading.Lock()
+
+
+def cache_dir() -> Path:
+    return paths.home() / "ai_cache"
 
 
 def provider_name(provider: Optional[str] = None) -> str:
@@ -39,46 +54,54 @@ def provider_name(provider: Optional[str] = None) -> str:
 
 
 def available(provider: Optional[str] = None) -> bool:
-    """Whether the configured provider can currently produce AI notes."""
+    """Whether it is worth asking the provider right now."""
     name = provider_name(provider)
+    if _cooling_down(name):
+        return False
     if name == "anthropic":
         return bool(os.environ.get("ANTHROPIC_API_KEY"))
-    if name == "ollama":
-        return True  # assume a local server; calls fail gracefully to template
-    return False
+    return name == "ollama"  # assume a local server; a failure starts the cool-down
 
 
-def coach(facts: dict, provider: Optional[str] = None) -> Tuple[str, str]:
-    """Return (text, source) where source is 'ai' or 'template'. Always succeeds."""
-    text = explain(facts, provider=provider)
-    if text:
-        return text, "ai"
-    return template_note(facts), "template"
+def coach(finding: Mapping, provider: Optional[str] = None) -> Tuple[str, str]:
+    """(text, "ai" | "template") for a finding. Always succeeds."""
+    text = explain(finding, provider=provider)
+    return (text, "ai") if text else (notes.note(finding), "template")
 
 
-def explain(facts: dict, provider: Optional[str] = None, model: Optional[str] = None) -> Optional[str]:
-    """Grounded AI note, or None if the provider is unavailable or errors."""
+def explain(
+    finding: Mapping, provider: Optional[str] = None, model: Optional[str] = None
+) -> Optional[str]:
+    """The AI's wording, or None when there is no provider or it failed recently."""
     name = provider_name(provider)
     model = model or (OLLAMA_MODEL if name == "ollama" else DEFAULT_MODEL)
-    cache_key = _cache_key(name, model, facts)
-    cached = _cache_get(cache_key)
-    if cached is not None:
+    prompt = facts_to_prompt(finding)
+    key = _cache_key(name, model, prompt)
+    cached = _cache_get(key)
+    if cached:
         return cached
-    if not available(name):
+    if not available(name) or _cooling_down(key):
         return None
-    prompt = _facts_to_prompt(facts)
     try:
-        if name == "anthropic":
-            text = _anthropic(prompt, model)
-        elif name == "ollama":
-            text = _ollama(prompt, model)
-        else:
-            text = None
-    except Exception:
-        text = None
-    if text:
-        _cache_put(cache_key, text)
+        text = _anthropic(prompt, model) if name == "anthropic" else _ollama(prompt, model)
+    except Exception:  # a missing package, no network, bad key: the plain note covers all
+        _cool_down(name)
+        return None
+    if not text:
+        _cool_down(key)  # this note was refused; the provider itself is fine
+        return None
+    _cache_put(key, text)
     return text
+
+
+def _cooling_down(key: str) -> bool:
+    with _retry_lock:
+        return time.monotonic() < _retry_at.get(key, float("-inf"))
+
+
+def _cool_down(key: str) -> None:
+    with _retry_lock:
+        _retry_at[key] = time.monotonic() + RETRY_AFTER_SECONDS
 
 
 # ---------- providers ----------
@@ -86,9 +109,7 @@ def explain(facts: dict, provider: Optional[str] = None, model: Optional[str] = 
 def _anthropic(prompt: str, model: str) -> Optional[str]:
     import anthropic
 
-    # Notes are generated inside a GUI request handler; keep a slow API from
-    # hanging the page (the template fallback covers any failure).
-    client = anthropic.Anthropic(timeout=30.0, max_retries=1)
+    client = anthropic.Anthropic(timeout=ANTHROPIC_TIMEOUT, max_retries=0)
     response = client.messages.create(
         model=model,
         max_tokens=300,
@@ -106,70 +127,56 @@ def _ollama(prompt: str, model: str) -> Optional[str]:
         {"model": model, "system": SYSTEM, "prompt": prompt, "stream": False}
     ).encode("utf-8")
     request = urllib.request.Request(
-        "http://localhost:11434/api/generate",
-        data=body,
-        headers={"Content-Type": "application/json"},
+        OLLAMA_URL, data=body, headers={"Content-Type": "application/json"}
     )
-    with urllib.request.urlopen(request, timeout=60) as resp:
+    with urllib.request.urlopen(request, timeout=OLLAMA_TIMEOUT) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     return (data.get("response") or "").strip() or None
 
 
-# ---------- template fallback ----------
-
-def template_note(facts: dict) -> str:
-    category = facts.get("category") or "positional_other"
-    concept = CATEGORY_CONCEPTS.get(category, CATEGORY_CONCEPTS["positional_other"])
-    your_move = facts.get("your_move_san") or "your move"
-    best_move = facts.get("best_move_san") or "the engine's move"
-    label = CATEGORY_LABELS.get(category, category).lower()
-    return (
-        f"You played {your_move} — {label}. {concept['fix']} "
-        f"Here the engine preferred {best_move}."
-    )
-
-
-# ---------- helpers ----------
+# ---------- prompt ----------
 
 _FACT_FIELDS = [
     ("Mistake type", "category_label"),
-    ("Your move", "your_move_san"),
-    ("Engine's best move", "best_move_san"),
-    ("Engine's line", "pv_san"),
-    ("Tactics involved", "motifs"),
-    ("Evaluation before your move", "eval_before"),
-    ("Evaluation after your move", "eval_after"),
-    ("You were playing", "user_color"),
+    ("The student was playing", "you_play"),
+    ("Part of the game", "phase"),
+    ("The student's move", "your_move"),
+    ("What happened", "what_happened"),
+    ("Sign to notice", "warning_sign"),
+    ("How the game changed", "verdict"),
+    ("The opponent's best answer and what follows", "reply_line"),
+    ("Better move", "better_move"),
+    ("Better line", "better_line"),
+    ("Why the better move helps", "better_idea"),
 ]
 
 
-def _facts_to_prompt(facts: dict) -> str:
-    facts = dict(facts)
-    facts.setdefault(
-        "category_label", CATEGORY_LABELS.get(facts.get("category", ""), facts.get("category", ""))
-    )
+def facts_to_prompt(finding: Mapping) -> str:
+    known = notes.facts(finding)
     lines = ["FACTS:"]
-    for label, key in _FACT_FIELDS:
-        value = facts.get(key)
-        if value:
-            lines.append(f"- {label}: {value}")
-    lines.append("")
-    lines.append("Write the coaching note now, using only these facts.")
+    lines += [f"- {label}: {known[key]}" for label, key in _FACT_FIELDS if known.get(key)]
+    lines += ["", "Write the coaching note now, using only these facts."]
     return "\n".join(lines)
 
 
-def _cache_key(provider: str, model: str, facts: dict) -> str:
-    payload = json.dumps([provider, model, facts], sort_keys=True, default=str)
+# ---------- cache ----------
+
+def _cache_key(provider: str, model: str, prompt: str) -> str:
+    payload = json.dumps([provider, model, SYSTEM, prompt])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 
 def _cache_get(key: str) -> Optional[str]:
-    path = CACHE_DIR / f"{key}.txt"
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return None
+    try:
+        return (cache_dir() / f"{key}.txt").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _cache_put(key: str, text: str) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    (CACHE_DIR / f"{key}.txt").write_text(text, encoding="utf-8")
+    """Best effort: a full or read-only disk must not lose the note itself."""
+    try:
+        cache_dir().mkdir(parents=True, exist_ok=True)
+        (cache_dir() / f"{key}.txt").write_text(text, encoding="utf-8")
+    except OSError:
+        pass

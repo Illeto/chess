@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Progress | Blunder Lab{% endblock %}
+{% block main %}
+<h1>Progress</h1>
+<section id="habit" class="figures" aria-label="Practice"></section>
+<form class="filters" id="filters">
+  <label class="field"><span>Speed</span>
+    <select name="time_class">
+      <option value="">All games</option><option value="rapid">Rapid</option><option value="blitz">Blitz</option><option value="bullet">Bullet</option><option value="classical">Classical</option><option value="daily">Daily</option>
+    </select>
+  </label>
+</form>
+<div id="charts" class="charts"></div>
+<section id="facts"></section>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='progress.js') }}"></script>{% endblock %}

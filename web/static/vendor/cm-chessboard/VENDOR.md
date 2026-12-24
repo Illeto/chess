@@ -17,6 +17,11 @@ Only the **standard** piece set is vendored (`assets/pieces/standard.svg`):
 The bundled **staunty** set is **CC BY-NC-SA 4.0** (NonCommercial) and was deliberately
 **not vendored** to keep this repository free of NonCommercial assets.
 
+## Changed here
+
+- `src/extensions/promotion-dialog/PromotionDialog.js`, `redrawDialog`: the menu lies exactly
+  over the file of the promotion square. The original starts at the middle of the square.
+
 ## Not vendored
 Build/source artifacts (`*.scss`, `*.sketch`), the staunty sprite, and `examples/`,
 `test/` from the upstream package.

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}Blunder Lab{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body{% if player %} data-player-id="{{ player.id }}"{% endif %} class="{% block body_class %}{% endblock %}"{% block body_data %}{% endblock %}>
+  <a class="skip" href="#main">Skip to the content</a>
+  {% block header %}
+  {% set who = player or (players[0] if players and page == 'settings' else none) %}
+  <header class="top">
+    <a class="brand" href="/"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M0 0h8v8H0zM8 8h8v8H8z"/></svg>Blunder Lab</a>
+    {% if who %}
+    <nav class="tabs" aria-label="Pages">
+      {% for name, label in [('today', 'Today'), ('weaknesses', 'Weaknesses'), ('games', 'Games'), ('progress', 'Progress')] %}
+      <a href="/p/{{ who.id }}/{{ name }}"{% if page == name %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+      <a class="narrow" href="/settings"{% if page == 'settings' %} aria-current="page"{% endif %}>Settings</a>
+    </nav>
+    {% endif %}
+    <div class="who">
+      {% if who and players|length > 1 %}
+      <details class="menu">
+        <summary>{{ who.display }}</summary>
+        <ul>
+          {% for one in players if one.id != who.id %}
+          <li><a href="/p/{{ one.id }}/today">{{ one.display }} <small>{{ one.site_name }}</small></a></li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% elif who %}
+      <span>{{ who.display }}</span>
+      {% endif %}
+      {% if players %}<a class="wide" href="/settings"{% if page == 'settings' %} aria-current="page"{% endif %}>Settings</a>{% endif %}
+    </div>
+  </header>
+  {% endblock %}
+  <main id="main">
+    <noscript><p class="notice bad">Blunder Lab needs JavaScript. Turn it on for this page and reload.</p></noscript>
+    {% block main %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

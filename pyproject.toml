@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chess-blunder-lab"
+version = "1.0.0"
+description = "Turn your own chess games into short daily practice, on your own computer."
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY.md", "web/static/vendor/cm-chessboard/LICENSE", "web/static/fonts/OFL.txt"]
+requires-python = ">=3.10"
+keywords = ["chess", "stockfish", "lichess", "puzzles", "training"]
+dependencies = [
+    # chess 2.x drops APIs this app uses; move up deliberately.
+    "chess>=1.11,<2",
+    "Flask>=3.0,<4",
+]
+
+[project.optional-dependencies]
+puzzles = ["zstandard>=0.22,<1"]
+ai = ["anthropic>=0.40,<1"]
+
+[project.scripts]
+blunder-lab = "blunder_lab:main"
+
+[tool.setuptools]
+py-modules = ["blunder_lab"]
+packages = ["blab", "blab.pack", "web"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+"blab.pack" = ["*.gz"]
+web = ["templates/*.html", "static/**/*"]
