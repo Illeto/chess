@@ -1,144 +1,320 @@
-"""In-memory background analysis jobs for the GUI.
+"""Work that takes longer than a page load: analysing games, and the two downloads.
 
-A single daemon worker thread processes one analysis at a time (avoids competing
-Stockfish processes). Jobs are not persisted across server restarts; the run
-artifacts they produce live in ``analysis/`` like any CLI run.
+Jobs live in memory. Their results do not: every game is in the library as soon as it is
+finished, so a stopped or lost job is picked up again by simply starting a new one.
 """
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import queue
 import threading
+import time
 import uuid
-from pathlib import Path
-from typing import Dict, Optional
+from typing import Callable, Dict, List, Optional
 
-import blunder_lab as lab
+from blab import engine_install, pipeline, puzzledb, sources
+from blab.errors import UserFacingError
+from blab.library import Library
+from blab.models import AnalysisSettings
 
-_jobs: Dict[str, dict] = {}
-_lock = threading.Lock()
-_queue: "queue.Queue[str]" = queue.Queue()
-_worker_started = False
+from . import engine_pool
 
-# Analysis defaults mirror the CLI argparse defaults.
-_DEFAULTS = dict(
-    months=3,
-    max_games=25,
-    time_class=None,
-    depth=10,
-    skip_opening_plies=8,
-    inaccuracy_cp=75,
-    mistake_cp=150,
-    blunder_cp=300,
-    puzzle_min_loss_cp=150,
-    puzzle_min_eval_cp=-50,
-    max_pv_moves=6,
-)
+log = logging.getLogger(__name__)
+
+# thoroughness -> (depth for every move, depth for suspected mistakes)
+THOROUGHNESS = {"quick": (8, 14), "normal": (10, 16), "deep": (13, 20)}
+ACTIVE = ("queued", "running")
+KEEP = 30  # finished jobs to remember
 
 
-def _ensure_worker() -> None:
-    global _worker_started
-    with _lock:
-        if not _worker_started:
-            threading.Thread(target=_worker, daemon=True).start()
-            _worker_started = True
+class Cancelled(Exception):
+    pass
 
 
-def start(params: dict) -> str:
-    """Queue an analysis job, returning its id."""
-    _ensure_worker()
-    job_id = uuid.uuid4().hex[:12]
-    merged = {**_DEFAULTS, **{k: v for k, v in params.items() if v is not None}}
-    with _lock:
-        _jobs[job_id] = {
-            "status": "queued",
-            "phase": "queued",
-            "done": 0,
-            "total": 0,
-            "label": "",
-            "run_id": None,
-            "error": None,
-            "params": merged,
-        }
-    _queue.put(job_id)
-    return job_id
+class Job:
+    """One piece of background work. Its thread writes the fields, any request reads them."""
 
+    def __init__(self, kind: str, key: tuple, work: Callable[["Job"], None], **about) -> None:
+        self.id = uuid.uuid4().hex[:12]
+        self.kind = kind
+        self.key = key
+        self.work = work
+        self.status = "queued"
+        self.phase = "queued"
+        self.done = 0
+        self.total = 0
+        self.label = ""
+        self.error: Optional[str] = None
+        self.result: Optional[dict] = None
+        self.about = about
+        self.player_removed = False
+        self.created_at = time.time()
+        self.finished_at: Optional[float] = None
+        self._phase_started = time.time()
+        self._cancel = threading.Event()
 
-def get(job_id: str) -> Optional[dict]:
-    with _lock:
-        job = _jobs.get(job_id)
-        if job is None:
+    def progress(self, phase: str, done: int, total: int, label: str) -> None:
+        if phase != self.phase:
+            self._phase_started = time.time()
+        self.phase, self.done, self.total, self.label = phase, done, total, label
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
+    def seconds_left(self) -> Optional[int]:
+        """An estimate once something has been finished in this phase."""
+        if self.status != "running" or not 0 < self.done < self.total:
             return None
-        return {k: v for k, v in job.items() if k != "params"}
+        return round((time.time() - self._phase_started) / self.done * (self.total - self.done))
+
+    def public(self) -> dict:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "status": self.status,
+            "phase": self.phase,
+            "done": self.done,
+            "total": self.total,
+            "label": self.label,
+            "seconds_left": self.seconds_left(),
+            "cancelling": self.cancelled() and self.status in ACTIVE,
+            "error": self.error,
+            "result": self.result,
+            "created_at": round(self.created_at, 1),
+            "finished_at": self.finished_at and round(self.finished_at, 1),
+            **self.about,
+        }
 
 
-def _update(job_id: str, **fields) -> None:
-    with _lock:
-        if job_id in _jobs:
-            _jobs[job_id].update(fields)
+class Runner:
+    """Runs jobs in order, one at a time per lane.
 
+    Installing the engine shares a lane with the analyses, so an analysis asked for during
+    the install simply waits for it. The puzzle download needs no engine and has its own.
+    """
 
-def _worker() -> None:
-    while True:
-        job_id = _queue.get()
-        try:
-            _run(job_id)
-        finally:
-            _queue.task_done()
+    def __init__(self, lib: Library) -> None:
+        self.lib = lib
+        self._jobs: Dict[str, Job] = {}
+        self._lock = threading.Lock()
+        self._lanes: Dict[str, "queue.Queue[Job]"] = {}
+        self._threads: List[threading.Thread] = []
 
+    # ---------- asking for work ----------
 
-def _run(job_id: str) -> None:
-    with _lock:
-        params = dict(_jobs[job_id]["params"])
-    try:
-        _update(job_id, status="running", phase="fetching", label="fetching games")
-        username = params["username"]
-        engine_path = lab.resolve_engine(None)
-        output_dir = lab.default_output_dir(username).expanduser().resolve()
+    def analyse(
+        self,
+        site: str,
+        username: str,
+        thoroughness: str = "normal",
+        pgn: Optional[str] = None,
+        max_games: int = pipeline.DEFAULT_GAMES,
+        time_class: Optional[str] = None,
+        player_id: Optional[int] = None,
+    ) -> Job:
+        """Get a player's new games, from the site or from PGN text, and analyse them."""
+        digest = hashlib.sha256(pgn.encode("utf-8")).hexdigest() if pgn is not None else ""
 
-        settings = lab.AnalysisSettings(
+        def work(job: Job) -> None:
+            games = None
+            if pgn is not None:
+                job.progress("fetching", 0, 0, "Reading the PGN file")
+                games = sources.load_pgn(pgn, username)
+            self._update(job, site, username, thoroughness, games, max_games, time_class)
+
+        return self._add(
+            "engine",
+            Job(
+                "analysis",
+                ("analysis", site, username.casefold(), digest),
+                work,
+                player_id=player_id,
+                site=site,
+                username=username,
+            ),
+        )
+
+    def import_old_runs(self, username: str, runs: List[dict], thoroughness: str = "normal") -> Job:
+        """Analyse the games of folders made by version 1, for one player."""
+        player = self.lib.find_player("chesscom", username)
+
+        def work(job: Job) -> None:
+            job.progress("fetching", 0, 0, "Reading your older games")
+            games = pipeline.old_run_games(username, [run["path"] for run in runs])
+            self._update(job, "chesscom", username, thoroughness, games, None, None)
+
+        return self._add(
+            "engine",
+            Job(
+                "import",
+                ("import", username.casefold(), *sorted(run["id"] for run in runs)),
+                work,
+                player_id=player["id"] if player else None,
+                site="chesscom",
+                username=username,
+            ),
+        )
+
+    def install_engine(self) -> Job:
+        def work(job: Job) -> None:
+            job.progress("downloading", 0, 0, "Getting the chess engine")
+            engine_pool.close()  # Windows cannot replace a program that is running
+            engine_install.install(progress_cb=self._download(job, "Getting the chess engine"))
+
+        return self._add("engine", Job("engine", ("engine",), work))
+
+    def download_puzzles(self) -> Job:
+        def work(job: Job) -> None:
+            job.progress("downloading", 0, 0, "Getting more puzzles")
+            count = puzzledb.download_and_build(progress_cb=self._download(job, "Getting more puzzles"))
+            job.result = {"puzzles": count}
+
+        return self._add("puzzles", Job("puzzles", ("puzzles",), work))
+
+    # ---------- looking and stopping ----------
+
+    def get(self, job_id: str) -> Optional[Job]:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def list(self, active_only: bool = True, kind: Optional[str] = None) -> List[Job]:
+        """Newest first."""
+        with self._lock:
+            jobs = list(self._jobs.values())
+        return [
+            job
+            for job in reversed(jobs)
+            if (not active_only or job.status in ACTIVE) and kind in (None, job.kind)
+        ]
+
+    def cancel(self, job: Job) -> None:
+        """Stops a running job after the game it is on. Finished games stay."""
+        job.cancel()
+        with self._lock:
+            if job.status == "queued":
+                self._finish(job, "cancelled")
+
+    def forget_player(self, player: dict) -> None:
+        """The player is being deleted: nothing may be saved for them any more."""
+        for job in self.list():
+            same_name = (job.about.get("site"), str(job.about.get("username")).casefold()) == (
+                player["site"],
+                player["username"].casefold(),
+            )
+            if same_name:
+                job.player_removed = True
+                self.cancel(job)
+
+    def shutdown(self, timeout: float = 3.0) -> bool:
+        """Stop everything; False if something is still busy after ``timeout`` seconds."""
+        for job in self.list():
+            self.cancel(job)
+        deadline = time.time() + timeout
+        while self.list() and time.time() < deadline:
+            time.sleep(0.05)
+        return not self.list()
+
+    # ---------- doing the work ----------
+
+    def _add(self, lane: str, job: Job) -> Job:
+        """Queue the job, unless the same one is already waiting or running."""
+        with self._lock:
+            for other in self._jobs.values():
+                if other.key == job.key and other.status in ACTIVE and not other.cancelled():
+                    return other
+            finished = [j for j in self._jobs.values() if j.status not in ACTIVE]
+            for old in finished[: max(0, len(finished) - KEEP)]:
+                del self._jobs[old.id]
+            self._jobs[job.id] = job
+            if lane not in self._lanes:
+                self._lanes[lane] = queue.Queue()
+                threading.Thread(target=self._work, args=(self._lanes[lane],), daemon=True).start()
+            self._lanes[lane].put(job)
+        return job
+
+    def _work(self, lane: "queue.Queue[Job]") -> None:
+        while True:
+            job = lane.get()
+            with self._lock:
+                if job.status != "queued":  # cancelled while it waited
+                    continue
+                job.status = "running"
+            status = "done"
+            try:
+                job.work(job)
+                if job.cancelled():
+                    status = "cancelled"
+            except Cancelled:
+                status = "cancelled"
+            except UserFacingError as exc:
+                status = "failed"
+                job.error = str(exc)
+            except Exception:
+                if job.player_removed:  # the game had nobody left to belong to
+                    status = "cancelled"
+                else:
+                    log.exception("Background job failed")
+                    status = "failed"
+                    job.error = (
+                        "Something went wrong. Try again; games that were finished are saved. "
+                        "The details are in the window Blunder Lab was started from."
+                    )
+            with self._lock:
+                self._finish(job, status)
+
+    @staticmethod
+    def _finish(job: Job, status: str) -> None:
+        job.work = lambda _job: None  # an uploaded PGN can be 20 MB
+        job.finished_at = time.time()
+        job.phase = job.status = status
+        job.label = ""
+
+    @staticmethod
+    def _download(job: Job, label: str) -> Callable[[int, int], None]:
+        def show(done: int, total: int) -> None:
+            if job.cancelled():
+                raise Cancelled
+            job.progress("downloading", done, total, label)
+
+        return show
+
+    def _update(self, job, site, username, thoroughness, games, max_games, time_class) -> None:
+        depth, verify_depth = THOROUGHNESS[thoroughness]
+        settings = AnalysisSettings(
             username=username,
-            engine_path=engine_path,
-            depth=params["depth"],
-            movetime_ms=None,
-            threads=None,
-            hash_mb=None,
-            skip_opening_plies=params["skip_opening_plies"],
-            inaccuracy_cp=params["inaccuracy_cp"],
-            mistake_cp=params["mistake_cp"],
-            blunder_cp=params["blunder_cp"],
-            puzzle_min_loss_cp=params["puzzle_min_loss_cp"],
-            puzzle_min_eval_cp=params["puzzle_min_eval_cp"],
-            max_pv_moves=params["max_pv_moves"],
+            engine_path=engine_install.resolve_engine(),
+            depth=depth,
+            verify_depth=verify_depth,
         )
 
-        sources = lab.fetch_chesscom_sources(
-            username=username,
-            months=params["months"],
-            since=None,
-            until=None,
-            max_games=params["max_games"],
-            time_class=params["time_class"],
-            newest_first=True,
-        )
-        if not sources:
-            raise lab.UserFacingError("No games matched the requested filters.")
-        output_dir.mkdir(parents=True, exist_ok=True)
-        lab.write_raw_games_pgn(sources, output_dir / "raw_games.pgn")
-        _update(job_id, total=len(sources))
+        def on_player(player: dict) -> None:
+            job.about["player_id"] = player["id"]
+            if job.player_removed:  # deleted while the games were being fetched
+                self.lib.remove_player(player["id"])
+                raise Cancelled
 
-        def cb(phase: str, done: int, total: int, label: str) -> None:
-            _update(job_id, phase=phase, done=done, total=total, label=label)
-
-        lab.run_analysis(settings, sources, output_dir, progress_cb=cb)
-        _update(
-            job_id,
-            status="succeeded",
-            phase="done",
-            run_id=output_dir.name,
-            label="done",
+        update = pipeline.update_player(
+            self.lib,
+            site,
+            username,
+            settings,
+            games=games,
+            max_games=max_games,
+            time_class=time_class,
+            progress=job.progress,
+            on_player=on_player,
+            should_stop=job.cancelled,
         )
-    except lab.UserFacingError as exc:
-        _update(job_id, status="failed", phase="error", error=str(exc))
-    except Exception as exc:  # pragma: no cover - defensive
-        _update(job_id, status="failed", phase="error", error=f"{type(exc).__name__}: {exc}")
+        job.result = {
+            "new_games": update.new_games,
+            "already_known": update.already_known,
+            "failed_games": update.failed,
+            "variants_left_out": update.skipped_variants,
+            "big_moments": sum(f.study_worthy for a in update.analyses for f in a.findings),
+            "repeats": update.repeats,
+        }

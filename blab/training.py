@@ -10,6 +10,7 @@ one attempt: a miss at the first hint, reveal or wrong move, else a clean solve 
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import time
@@ -18,6 +19,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import chess
 import chess.engine
+import chess.pgn
 
 from . import notes, puzzledb, scoring
 from .errors import UserFacingError
@@ -37,6 +39,8 @@ LEVEL_MARGIN = 400  # a theme that runs out near the level is not topped up from
 # Used until a player has findings of their own.
 STARTER_CATEGORIES = ("missed_free_capture", "missed_mate", "missed_tactic")
 LICHESS_CATEGORIES = 3  # how many weaknesses share the Lichess part of a session
+# Which of the current three biggest weaknesses gives the next new own position: 2:1:1.
+OWN_MIX = (0, 1, 0, 2)
 
 PLAYOUT_MOVES = 10
 PLAYOUT_WIN_CP = 800
@@ -242,16 +246,11 @@ def _fill_queue(
         waiting = ids("due IS NULL AND source = 'lichess'", "id")
 
     rank = {name: i for i, name in enumerate(lib.weaknesses(player_id))}
-    own_ids = [
-        r["id"]
-        for r in sorted(
-            own,
-            key=lambda r: (
-                r["category"] == "positional_other",
-                rank.get(r["category"], len(rank)),
-            ),
-        )
-    ]
+    groups: Dict[str, List[int]] = {}
+    for row in sorted(own, key=lambda r: rank.get(r["category"], len(rank))):
+        groups.setdefault(row["category"], []).append(row["id"])
+    quiet = groups.pop("positional_other", [])
+    own_ids = _mix(list(groups.values())) + quiet
     add(due)
     add(repeats, MAX_NEW_REPEATS)
     add([card_id for card_id in own_ids if card_id not in repeats])
@@ -260,6 +259,24 @@ def _fill_queue(
     if missing > 0:
         add(_new_lichess_cards(lib, player_id, category, missing, now))
     return entries
+
+
+def _mix(groups: List[List[int]]) -> List[int]:
+    """Take turns between the first three groups; the next one moves up when one runs out.
+
+    Ten positions of one kind in a row would tell the player what to look for.
+    """
+    current: List[List[int]] = []
+    order: List[int] = []
+    while True:
+        current = [group for group in current if group]
+        while len(current) < 1 + max(OWN_MIX) and groups:
+            current.append(list(groups.pop(0)))
+        if not current:
+            return order
+        for turn in OWN_MIX:
+            if turn < len(current) and current[turn]:
+                order.append(current[turn].pop(0))
 
 
 def _finished_ids(lib: Library, player_id: int, entries: List[list], now: float) -> set:
@@ -564,10 +581,25 @@ def _context(lib: Library, card: dict) -> dict:
                 time_class=finding["time_class"],
                 move_number=finding["move_number"],
             )
+            context["last_move"] = _move_before(lib, finding)
     repeat = lib.repeat(card["repeat_id"]) if card["repeat_id"] else None
     if repeat:
         context["times_reached"] = repeat["times_reached"]
+        game = chess.pgn.read_game(io.StringIO(repeat.get("moves_san") or ""))
+        context.setdefault("last_move", game.end().move.uci() if game and game.end().move else "")
     return context
+
+
+def _move_before(lib: Library, finding: dict) -> str:
+    """The opponent's move that led to the position, so the board can mark it; "" if none."""
+    row = lib.game(finding["game_id"])
+    game = chess.pgn.read_game(io.StringIO(row["pgn"])) if row else None
+    if game is None:
+        return ""
+    for node in game.mainline():
+        if node.ply() == finding["ply"] - 1:
+            return node.move.uci() if node.board().fen() == finding["fen"] else ""
+    return ""
 
 
 def hint(lib: Library, card_id: int, step: int = 0, now: Optional[float] = None) -> dict:
@@ -730,7 +762,7 @@ def _answer_sheet(lib: Library, card: dict, step: int) -> dict:
         "best_san": best_san,
         "best_uci": _solution(card)[2 * step],
         "start_fen": card["fen"],
-        "line": _line_steps(card["fen"], line),
+        "line": line_steps(card["fen"], line),
         "note": _note(card, finding, repeat),
         "habit": _habit(card["category"]),
         "url": card["url"],
@@ -745,7 +777,8 @@ def _answer_sheet(lib: Library, card: dict, step: int) -> dict:
     return sheet
 
 
-def _line_steps(fen: str, line_uci: str) -> List[dict]:
+def line_steps(fen: str, line_uci: str) -> List[dict]:
+    """A line as moves to step through, each with the board after it. Stops at nonsense."""
     board = chess.Board(fen)
     steps = []
     for uci in line_uci.split():
@@ -766,8 +799,8 @@ def _note(card: dict, finding: Optional[dict], repeat: Optional[dict]) -> str:
     if repeat:
         parts.append(
             f"You reached this position in {repeat['times_reached']} games and played "
-            f"{repeat['move_san']} in {repeat['count']} of them. It costs about "
-            f"{repeat['win_loss']:.0f} points of winning chances; {repeat['best_san']} is better."
+            f"{repeat['move_san']} in {repeat['count']} of them. That made the "
+            f"game harder each time; {repeat['best_san']} is better."
         )
     if finding and card["source"] == "own":
         parts.append(notes.note(finding))

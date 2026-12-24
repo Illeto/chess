@@ -30,9 +30,13 @@ for friends, but needs accounts, storage and engine capacity.
 | `blab/library.py` | SQLite: players, games, findings, cards, attempts, playouts, repeats |
 | `blab/training.py` | today's queue, scheduling, multi-step grading of a card |
 | `blab/openings.py` | repeated opening mistakes |
+| `blab/pipeline.py` | fetch, analyse and save a player's new games; import of version 1 runs |
 | `blab/paths.py`, `blab/engine_install.py`, `blab/errors.py` | files, engine, errors |
 | `blunder_lab.py` | CLI only |
-| `web/` | Flask API + pages |
+| `web/app.py` | pages, request checks, error answers |
+| `web/api.py` | the JSON API, described in [api.md](api.md) |
+| `web/jobs.py`, `web/engine_pool.py` | background work; engines shared between requests |
+| `web/server.py` | choosing a port, opening the browser, stopping |
 
 ## Scoring
 
@@ -76,8 +80,10 @@ the first user move (max 3) only while the user's move stays clearly best (>= 10
 * The schedule advances only on a first try, without a hint, when the card is new or due.
 * Wrong, shown or hinted: due again in 10 minutes, and repeated at the end of the session.
 * Mastered: correct on 3 different days, or interval >= 21 days.
-* Today: due cards, then new own positions (biggest weakness first, `positional_other` last),
-  then Lichess puzzles for the same weakness near the player's level. Default 10.
+* Today: due cards, then new own positions, then Lichess puzzles for the same weakness near
+  the player's level. Default 10.
+* New own positions mix the three biggest weaknesses, roughly 2:1:1, so that one list is not
+  ten of a kind. When one runs out the next moves up; `positional_other` always comes last.
 * Lichess level starts near the player's rating and moves with results (aim: 75-80% right).
 * Old `progress.db` history is carried over by looking up its key when a card is created.
 
@@ -121,7 +127,8 @@ build_error_profile(rows, games: int = 0) -> list[dict]
 fetch_games(site, username, max_games, time_class=None, months=None, since=None, until=None,
             newest_first=True, skip_keys=frozenset()) -> FetchResult(sources, skipped_variants, already_known, display_name)
 load_pgn(path_or_text, username) -> FetchResult
-game_key(source) -> str
+game_key(source) -> str                    # address, or a hash of the game
+game_identity(source) -> tuple             # players, date, moves: the same under any address
 validate_username(site, username) -> str
 # All failures raise UserFacingError in plain words.
 
@@ -136,17 +143,27 @@ download_and_build(...)
 # library.py   Library(path=None) ; thread-safe; opens home()/library.db
 players() ; get_player(player_id) ; ensure_player(site, username, display=None) -> dict(id, site, username, display, ...)
 known_game_keys(player_id) -> set ; save_game(player_id, GameAnalysis) -> game_id   # idempotent; creates cards for puzzles
-games(player_id, limit, offset) ; findings(player_id, category=None, kind=None, game_id=None, study_only=False) ; finding(id)
+stored_game(player_id, source) -> dict | None      # also when it was saved under another address
+games(player_id, limit, offset, result, time_class, user_color, search) ; count_games(player_id, **filters)
+card_for_finding(finding_id) -> card id | None     # "try it": made on demand, only if study-worthy
+findings(player_id, category=None, kind=None, game_id=None, study_only=False) ; finding(id)
 trend(player_id, bucket=10) ; stats(player_id)
 cards / attempts / playouts / repeats accessors used by training.py, openings.py, web
 remove_player(player_id)
 
 # training.py
-today(lib, player_id, size=10, category=None) -> list[card dict]   # creates Lichess cards as needed
-position(lib, card_id, step=0) -> dict(fen, side, legal, ...)      # never contains the answer
-answer(lib, card_id, move, step, hinted, first_try, engine, limit) -> dict
-reveal(lib, card_id) ; hint(lib, card_id, step)
+today(lib, player_id, size=10, category=None, extra=False) -> list[card dict]   # makes Lichess cards as needed
+today_summary(lib, player_id, category=None) -> dict(total, done, remaining)
+position(lib, card_id, step=0, again=False) -> dict(fen, side, legal, ...)     # never contains the answer
+answer(lib, card_id, move, step=0, hinted=False, first_try=True, engine=None, limit=None) -> dict
+reveal(lib, card_id) ; hint(lib, card_id, step=0)
 category_progress(lib, player_id) -> dict[category, dict(total, seen, mastered, due)]
+
+# pipeline.py
+update_player(lib, site, username, settings, games=None, max_games=25, ..., progress=None,
+              on_player=None, on_game=None, should_stop=None) -> Update
+#   Saves each game as it finishes. Looks for repeats only when there were new games.
+old_runs(lib) -> list[dict] ; old_run_games(username, files) -> FetchResult
 
 # openings.py
 find_repeats(sources, username, engine, depth=12, min_count=2, min_loss=5.0, max_ply=20, should_stop=None) -> list[dict]

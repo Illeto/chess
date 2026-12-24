@@ -9,6 +9,7 @@ option) any later version; see `LICENSE`. It builds on the work below.
 |---|---|---|
 | [cm-chessboard](https://github.com/shaack/cm-chessboard) 8.12.12, by Stefan Haack | `web/static/vendor/cm-chessboard/` | MIT |
 | "Standard" chess pieces by Colin M.L. Burnett (Cburnett), [from Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces/Standard) | `web/static/vendor/cm-chessboard/assets/pieces/standard.svg` | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk) typeface, by the Schibsted-Grotesk Project Authors | `web/static/fonts/` | [SIL OFL 1.1](https://openfontlicense.org/) |
 | A selection of [Lichess puzzles](https://database.lichess.org/#puzzles), with the opponent's first move already played | `blab/pack/starter.tsv.gz` | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain) |
 
 ## Downloaded or installed separately

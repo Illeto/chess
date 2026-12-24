@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Game | Blunder Lab{% endblock %}
+{% block body_class %}board-page{% endblock %}
+{% block body_data %} data-game-id="{{ game_id }}"{% endblock %}
+{% block head %}{% include "_board.html" %}{% endblock %}
+{% block main %}
+<header class="game-head">
+  <a class="back" href="/p/{{ player.id }}/games">My games</a>
+  <h1 id="title">Game</h1>
+  <p class="quiet" id="about"></p>
+</header>
+<div class="table" id="table">
+  <div class="board-box">
+    <div class="board" id="board"></div>
+  </div>
+  <section class="panel" aria-label="Key moments and moves">
+    <div class="walk" id="walk"></div>
+    <div class="panel-text" id="moment" aria-live="polite"></div>
+    <div class="sheet-box"><table class="sheet" id="sheet"><caption class="visually-hidden">Moves of the game</caption><tbody id="moves"></tbody></table></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='game.js') }}"></script>{% endblock %}

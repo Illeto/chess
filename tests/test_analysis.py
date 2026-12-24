@@ -186,7 +186,7 @@ class RunTests(unittest.TestCase):
     PGN = '[White "Other"]\n[Black "Tester"]\n[Date "2026.01.0%d"]\n\n1. e4 e5 2. Qh5 Nf6 *'
 
     def run_games(self, engine, count=3, **kwargs):
-        with mock.patch.object(analysis, "_open_engine", return_value=engine):
+        with mock.patch.object(analysis, "open_engine", return_value=engine):
             return analysis.run_analysis(settings(), [source(self.PGN % i) for i in range(1, count + 1)], **kwargs)
 
     def test_each_game_is_reported_and_starts_fresh(self) -> None:
@@ -222,7 +222,7 @@ class RunTests(unittest.TestCase):
 
 class OutputTests(unittest.TestCase):
     def test_files(self) -> None:
-        with mock.patch.object(analysis, "_open_engine", return_value=ScriptedEngine(SCHOLAR)):
+        with mock.patch.object(analysis, "open_engine", return_value=ScriptedEngine(SCHOLAR)):
             results = analysis.run_analysis(settings(), [source(RunTests.PGN % 1), source('[White "A"]\n\n1. e4 *')])
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "new" / "run"

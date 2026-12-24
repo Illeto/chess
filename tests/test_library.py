@@ -405,5 +405,55 @@ class NumbersTests(LibraryCase):
         self.assertEqual(library._streak(days, "2026-03-03"), 0)
 
 
+class OnDemandCardTests(LibraryCase):
+    def save(self, **changes) -> dict:
+        self.lib.save_game(self.player, make_analysis("g1", [make_finding(**changes)]))
+        return self.lib.findings(self.player)[0]
+
+    def test_made_once_and_kept_by_a_new_analysis(self) -> None:
+        finding = self.save(puzzle_type="", solution_uci="")
+        self.assertIsNone(finding["card_id"])
+        card = self.lib.card_for_finding(finding["id"])
+        self.assertEqual(self.lib.card_for_finding(finding["id"]), card)
+        self.assertEqual(self.lib.card(card)["solution_uci"], "h5f7")
+        self.assertEqual(self.save(puzzle_type="", solution_uci="")["card_id"], card)
+        # A second analysis that drops the mistake drops the card as well.
+        self.lib.save_game(self.player, make_analysis("g1", []))
+        self.assertIsNone(self.lib.card(card))
+
+    def test_small_slips_have_nothing_to_practise(self) -> None:
+        finding = self.save(kind="inaccuracy", win_loss=6.0, puzzle_type="")
+        self.assertIsNone(self.lib.card_for_finding(finding["id"]))
+        self.assertIsNone(self.lib.card_for_finding(999))
+
+
+class GameListTests(LibraryCase):
+    def test_filters_and_count(self) -> None:
+        for n in range(4):
+            self.lib.save_game(
+                self.player,
+                make_analysis(
+                    f"g{n}",
+                    opponent=f"Rival_{n}",
+                    result="win" if n % 2 else "loss",
+                    time_class="blitz" if n == 3 else "rapid",
+                    user_color="Black" if n == 0 else "White",
+                    opening="Italian Game" if n < 2 else "French Defense",
+                ),
+            )
+        for filters, wanted in (
+            ({}, 4),
+            ({"result": "win"}, 2),
+            ({"result": "win", "time_class": "rapid"}, 1),
+            ({"user_color": "Black"}, 1),
+            ({"search": "italian"}, 2),
+            ({"search": "rival_3"}, 1),
+            ({"search": "%"}, 0),
+        ):
+            with self.subTest(filters=filters):
+                self.assertEqual(self.lib.count_games(self.player, **filters), wanted)
+                self.assertEqual(len(self.lib.games(self.player, **filters)), wanted)
+
+
 if __name__ == "__main__":
     unittest.main()

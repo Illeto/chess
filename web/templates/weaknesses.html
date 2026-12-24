@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Weaknesses | Blunder Lab{% endblock %}
+{% block main %}
+<h1>Weaknesses</h1>
+<p class="lead" id="intro"></p>
+<ol class="ranking" id="ranking"></ol>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='weaknesses.js') }}"></script>{% endblock %}

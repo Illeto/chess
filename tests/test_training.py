@@ -1,3 +1,4 @@
+import io
 import json
 import shutil
 import threading
@@ -6,9 +7,11 @@ from unittest import mock
 
 import chess
 import chess.engine
+import chess.pgn
 
 from blab import scoring, training
 from blab.errors import UserFacingError
+from blab.models import GameSource
 from tests.test_library import (
     MATE_FEN,
     QUEEN_FEN,
@@ -82,7 +85,7 @@ class TrainingCase(LibraryCase):
         self.assertTrue(out["done"])
         return out
 
-    def fail(self, card_id: int, now=NOON) -> None:  # type: ignore[override]
+    def miss(self, card_id: int, now=NOON) -> None:  # type: ignore[override]
         training.position(self.lib, card_id, now=now)
         training.reveal(self.lib, card_id, now=now)
 
@@ -100,6 +103,18 @@ class PositionTests(TrainingCase):
         text = json.dumps([shown, queue])
         for secret in SECRETS:
             self.assertNotIn(secret, text)
+
+    def test_the_opponents_last_move_is_told(self) -> None:
+        game = chess.pgn.read_game(io.StringIO("1. e4 e5 2. f3 *"))
+        board = game.next().next().board()
+        finding = make_finding(fen=board.fen(), played="f2f3", best="g1f3", ply=3, solution_uci="g1f3")
+        analysis = make_analysis("g1", [finding], source=GameSource(game=game, site="chesscom"))
+        self.lib.save_game(self.player, analysis)
+        (card,) = self.lib.cards(self.player, source="own")
+        self.assertEqual(training.position(self.lib, card["id"])["context"]["last_move"], "e7e5")
+        # A stored game that does not contain the position says nothing.
+        other = training.position(self.lib, self.own_card(key="g2"))
+        self.assertEqual(other["context"]["last_move"], "")
 
     def test_a_later_step_must_be_earned(self) -> None:
         card = self.ladder_card()
@@ -275,14 +290,14 @@ class ScheduleTests(TrainingCase):
             progress = training.category_progress(self.lib, self.player, now)["missed_tactic"]
             self.assertEqual(progress["mastered"], expected)
             now = max(now, self.lib.card(card)["due"]) + DAY / 2
-        self.fail(card, now)
+        self.miss(card, now)
         progress = training.category_progress(self.lib, self.player, now)["missed_tactic"]
         self.assertEqual((progress["mastered"], progress["seen"], progress["total"]), (0, 1, 1))
 
     def test_miss_is_due_in_ten_minutes(self) -> None:
         card = self.own_card()
         self.solve(card, NOON)
-        self.fail(card, NOON + DAY)
+        self.miss(card, NOON + DAY)
         row = self.lib.card(card)
         self.assertEqual((row["due"], row["reps"]), (NOON + DAY + 600, 0))
         progress = training.category_progress(self.lib, self.player, NOON + DAY + 601)
@@ -328,8 +343,8 @@ class TodayTests(TrainingCase):
 
     def test_missed_cards_come_back_at_the_end(self) -> None:
         first = self.ids(size=4)
-        self.fail(first[0], NOON + 1)
-        self.fail(first[1], NOON + 2)
+        self.miss(first[0], NOON + 1)
+        self.miss(first[1], NOON + 2)
         cards = training.today(self.lib, self.player, size=4, now=NOON + 3)
         self.assertEqual([c["id"] for c in cards], [first[2], first[3], first[0], first[1]])
         self.assertEqual([c["state"] for c in cards], ["new", "new", "again", "again"])
@@ -344,7 +359,7 @@ class TodayTests(TrainingCase):
         card = self.ids(size=1)[0]
         for i in range(training.MAX_MISSES_PER_DAY):
             self.assertEqual(self.ids(NOON + i, size=1), [card])
-            self.fail(card, NOON + i)
+            self.miss(card, NOON + i)
         self.assertEqual(self.ids(NOON + 10, size=1), [])
         self.assertIn(card, self.ids(NOON + DAY, size=1))
 
@@ -355,11 +370,33 @@ class TodayTests(TrainingCase):
         self.lib.save_repeats(self.player, [make_repeat()])
         repeat = [c["id"] for c in self.lib.cards(self.player, source="repeat")]
         due = small[0]
-        self.fail(due, NOON - DAY)
+        self.miss(due, NOON - DAY)
         got = self.ids()
         self.assertEqual(got[:4], [due, *repeat, *big])
         self.assertEqual(got[4:6], quiet)
         self.assertEqual(len(got), 10)
+
+    def test_new_positions_mix_the_three_biggest_weaknesses(self) -> None:
+        kinds = {
+            "hung_piece": 90.0,
+            "allowed_fork": 250.0,
+            "missed_mate": 40.0,
+            "dropped_pawn": 20.0,
+            "positional_other": 99.0,
+        }
+        own = {}
+        for i, (category, loss) in enumerate(kinds.items()):
+            for card in self.add_own(1 if category == "allowed_fork" else 5, category, 5 * i, win_loss=loss):
+                own[card] = category
+        got = [own[card] for card in self.ids(size=22)[:21]]
+        self.assertEqual(
+            got[:8],
+            # The fork runs out after one, so the next weaknesses move up.
+            ["hung_piece", "allowed_fork", "hung_piece", "missed_mate",
+             "hung_piece", "missed_mate", "hung_piece", "dropped_pawn"],
+        )
+        self.assertEqual(set(got[-5:]), {"positional_other"})
+        self.assertEqual(sorted(got), sorted(own.values()))
 
     def test_category_drill(self) -> None:
         own = self.add_own(2, "hung_piece")
@@ -405,7 +442,7 @@ class TodayTests(TrainingCase):
         up = training.lichess_level(self.lib, self.player)
         self.assertGreater(up, 800)
         for card in self.ids(size=5, extra=True):
-            self.fail(card)
+            self.miss(card)
         self.assertLess(training.lichess_level(self.lib, self.player), up)
         balance = training.LEVEL_DOWN / (training.LEVEL_UP + training.LEVEL_DOWN)
         self.assertTrue(0.75 <= balance <= 0.80)

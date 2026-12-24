@@ -8,14 +8,14 @@ one flag in five used to disappear on a second look.
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import re
-import time
 from collections import Counter
 from dataclasses import asdict, fields
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 import chess
 import chess.engine
@@ -24,7 +24,6 @@ import chess.pgn
 from blab import classify
 from blab.errors import UserFacingError
 from blab.models import (
-    MATE_THRESHOLD,
     AnalysisSettings,
     GameAnalysis,
     GameSource,
@@ -66,7 +65,7 @@ def engine_limits(settings: AnalysisSettings) -> Tuple[chess.engine.Limit, chess
     return chess.engine.Limit(depth=quick), chess.engine.Limit(depth=max(quick, settings.verify_depth))
 
 
-def _open_engine(settings: AnalysisSettings) -> chess.engine.SimpleEngine:
+def open_engine(settings: AnalysisSettings) -> chess.engine.SimpleEngine:
     try:
         engine = chess.engine.SimpleEngine.popen_uci(str(settings.engine_path))
     except FileNotFoundError as exc:
@@ -98,7 +97,7 @@ def run_analysis(
     report = progress_cb or (lambda phase, done, total, label: None)
     results: List[GameAnalysis] = []
     total = len(sources)
-    engine = _open_engine(settings)
+    engine = open_engine(settings)
     try:
         report("analyzing", 0, total, "")
         for index, source in enumerate(sources, start=1):
@@ -110,22 +109,22 @@ def run_analysis(
                 result = _describe_game(source, settings)
                 result.error = f"{type(exc).__name__}: {exc}"
                 if isinstance(exc, chess.engine.EngineTerminatedError):
-                    _quit(engine)
-                    engine = _open_engine(settings)
+                    quit_engine(engine)
+                    engine = open_engine(settings)
             results.append(result)
             if on_game is not None:
                 on_game(result)
             report("analyzing", index, total, _progress_label(result))
     finally:
-        _quit(engine)
+        quit_engine(engine)
     report("done", len(results), total, "done")
     return results
 
 
-def _quit(engine: chess.engine.SimpleEngine) -> None:
+def quit_engine(engine: chess.engine.SimpleEngine) -> None:
     try:
         engine.quit()
-    except (chess.engine.EngineError, TimeoutError):
+    except (chess.engine.EngineError, asyncio.TimeoutError):
         engine.close()
 
 

@@ -47,6 +47,8 @@ def verdict(finding: Mapping) -> str:
         return f"You were {before}, now you are getting checkmated."
     if after_cp <= -MATE_THRESHOLD:
         return "You were already losing, and now it is checkmate by force."
+    if before == "winning" and after == "better":
+        return "You were winning, now you are only a little better."
     if before != after:
         return f"You were {before}, now you are {after}."
     if before == "about even":

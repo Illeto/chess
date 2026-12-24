@@ -1,6 +1,5 @@
-"""Local web GUI for Chess Blunder Lab.
+"""The app in the browser: ``server`` starts it, ``app`` has the pages, ``api`` the JSON.
 
-Imported lazily by ``blunder_lab.py gui``; depends on Flask (requirements-web.txt).
-The backend reuses the analysis/grading functions in ``blunder_lab.py`` and never
-trusts the client for puzzle answers.
+Needs Flask. Decisions about chess and practice live in ``blab/``; nothing here trusts the
+browser with an answer before the player has moved or asked for it.
 """

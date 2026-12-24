@@ -1,11 +1,12 @@
 """Every element id a page script looks up must exist in that page (or its script).
 
 A merge once paired old scripts with new templates; pages loaded with HTTP 200 and
-then crashed in the browser, which no server-side test noticed.
+then crashed in the browser, which no server-side test noticed. Pictures are checked too.
 """
 
 import re
 import unittest
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -24,6 +25,14 @@ class StaticIdTests(unittest.TestCase):
                     with self.subTest(template=template.name, script=name, id=wanted):
                         self.assertRegex(html + script, rf"""id=\\?["']{wanted}\\?["']""")
         self.assertGreater(checked, 10)
+
+    def test_pictures_are_well_formed(self) -> None:
+        # A browser shows nothing at all for a broken SVG, and says nothing either.
+        pictures = sorted((WEB / "static").rglob("*.svg"))
+        self.assertGreater(len(pictures), 2)
+        for picture in pictures:
+            with self.subTest(picture=picture.name):
+                ElementTree.parse(picture)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from dataclasses import fields as dataclass_fields
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Set
+from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 import chess
 import chess.pgn
@@ -23,9 +23,11 @@ import chess.pgn
 from . import paths, progress
 from .errors import UserFacingError
 from .models import ANALYSIS_VERSION, CATEGORY_LABELS, GameAnalysis, GameSource, MoveFinding
+from .sources import game_identity, game_key
 
 SITES = ("chesscom", "lichess", "pgn")
 REPEAT_CARDS = 5  # how many repeated opening mistakes become practice cards
+ASKED = "asked"  # puzzle_type of a card the player asked for; analysis did not suggest it
 MASTER_DAYS = 3  # clean on this many different days, or ...
 MASTER_INTERVAL_DAYS = 21.0  # ... scheduled this far out
 MASTERED_SQL = f"(correct_days >= {MASTER_DAYS} OR interval_days >= {MASTER_INTERVAL_DAYS})"
@@ -322,6 +324,14 @@ class Library:
             row = con.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
         return _public_player(row) if row else None
 
+    def find_player(self, site: str, username: str) -> Optional[dict]:
+        with self.read() as con:
+            row = con.execute(
+                "SELECT * FROM players WHERE site = ? AND username_key = ?",
+                (site, username.strip().casefold()),
+            ).fetchone()
+        return _public_player(row) if row else None
+
     def ensure_player(self, site: str, username: str, display: Optional[str] = None) -> dict:
         """Find or create a player. 'Anna' and 'anna' are one player, per site."""
         username = username.strip()
@@ -364,6 +374,36 @@ class Library:
                     (player_id, ANALYSIS_VERSION),
                 )
             }
+
+    def stored_game(self, player_id: int, source: GameSource) -> Optional[dict]:
+        """``{id, game_key, current}`` of this game if it is stored, even under another address.
+
+        ``current`` is False when it should be analysed again.
+        """
+        key, identity = game_key(source), game_identity(source)
+        with self.read() as con:
+            row = con.execute(
+                "SELECT * FROM games WHERE player_id = ? AND game_key = ?", (player_id, key)
+            ).fetchone()
+            if row is None:
+                rows = con.execute(
+                    "SELECT * FROM games WHERE player_id = ? "
+                    "AND lower(trim(white)) = lower(?) AND lower(trim(black)) = lower(?)",
+                    (player_id, identity[0], identity[1]),
+                ).fetchall()
+                row = next((r for r in rows if _identity_of(r["pgn"]) == identity), None)
+        if row is None:
+            return None
+        current = not row["error"] and row["analysis_version"] >= ANALYSIS_VERSION
+        return {"id": row["id"], "game_key": row["game_key"], "current": current}
+
+    def move_game(self, game_id: int, source: GameSource) -> None:
+        """Store a game under the address in ``source`` from now on."""
+        changes = {"game_key": game_key(source)}
+        if source.raw_game.get("url"):
+            changes["url"] = str(source.raw_game["url"])
+        with self.write() as con:
+            _update(con, "games", game_id, changes)
 
     def save_game(self, player_id: int, analysis: GameAnalysis) -> int:
         """Store one analysed game and its cards; saving the same game again replaces it.
@@ -462,15 +502,35 @@ class Library:
         else:
             con.execute("DELETE FROM playouts WHERE game_id = ? AND tries = 0", (game_id,))
 
-    def games(self, player_id: int, limit: int = 50, offset: int = 0) -> List[dict]:
-        """Newest games first, with counts of what was found. The PGN is left out."""
+    def games(
+        self,
+        player_id: int,
+        limit: int = 50,
+        offset: int = 0,
+        result: Optional[str] = None,
+        time_class: Optional[str] = None,
+        user_color: Optional[str] = None,
+        search: Optional[str] = None,
+    ) -> List[dict]:
+        """Newest games first, with counts of what was found. The PGN is left out.
+
+        ``search`` looks in the opponent's name and the opening.
+        """
+        where, params = _games_where(player_id, result, time_class, user_color, search)
         with self.read() as con:
             rows = con.execute(
-                f"{_GAME_SELECT} WHERE g.player_id = ? "
+                f"{_GAME_SELECT} WHERE {where} "
                 "ORDER BY g.sort_at DESC, g.id DESC LIMIT ? OFFSET ?",
-                (player_id, limit, offset),
+                [*params, limit, offset],
             ).fetchall()
         return [_without(r, "pgn", "sort_at") for r in rows]
+
+    def count_games(self, player_id: int, **filters: Optional[str]) -> int:
+        """How many games ``games`` would list with the same filters and no limit."""
+        names = ("result", "time_class", "user_color", "search")
+        where, params = _games_where(player_id, *(filters.get(name) for name in names))
+        with self.read() as con:
+            return con.execute(f"SELECT COUNT(*) FROM games g WHERE {where}", params).fetchone()[0]
 
     def game(self, game_id: int) -> Optional[dict]:
         """One game, including its PGN."""
@@ -702,30 +762,24 @@ class Library:
         set aside if it has been practised.
         """
         for key in keys:
+            card = con.execute(
+                "SELECT * FROM cards WHERE player_id = ? AND position_key = ?", (player_id, key)
+            ).fetchone()
+            asked = card is not None and card["puzzle_type"] == ASKED
             finding = con.execute(
                 "SELECT f.* FROM findings f JOIN games g ON g.id = f.game_id "
-                "WHERE f.player_id = ? AND f.position_key = ? AND f.puzzle_type != '' "
+                "WHERE f.player_id = ? AND f.position_key = ? "
+                "AND (f.puzzle_type != '' OR (? AND f.study_worthy = 1)) "
                 "AND f.best_move_uci != '' ORDER BY g.sort_at DESC, g.id DESC LIMIT 1",
-                (player_id, key),
+                (player_id, key, asked),
             ).fetchone()
             repeat = con.execute(
                 "SELECT * FROM repeats WHERE player_id = ? AND position_key = ? AND rank <= ? "
                 "ORDER BY rank LIMIT 1",
                 (player_id, key, REPEAT_CARDS),
             ).fetchone()
-            card = con.execute(
-                "SELECT * FROM cards WHERE player_id = ? AND position_key = ?", (player_id, key)
-            ).fetchone()
             if finding:
-                values = {
-                    "source": "own",
-                    "fen": finding["fen"],
-                    "best_uci": finding["best_move_uci"],
-                    "solution_uci": finding["solution_uci"] or finding["best_move_uci"],
-                    "category": finding["category"],
-                    "puzzle_type": finding["puzzle_type"],
-                    "url": finding["url"] or "",
-                }
+                values = _own_card(finding)
             elif repeat:
                 data = json.loads(repeat["data"])
                 same_move = con.execute(
@@ -784,6 +838,28 @@ class Library:
             values.update(showing_state="", showing_step=0)  # the answer changed mid-showing
         _update(con, "cards", card["id"], values)
         return card["id"]
+
+    def card_for_finding(self, finding_id: int) -> Optional[int]:
+        """The practice card for a mistake, made now if the analysis did not make one.
+
+        None for a small slip: there would be too little to find.
+        """
+        with self.write() as con:
+            finding = con.execute(
+                "SELECT * FROM findings WHERE id = ?", (finding_id,)
+            ).fetchone()
+            if finding is None:
+                return None
+            key = (finding["player_id"], finding["position_key"])
+            card = con.execute(
+                "SELECT * FROM cards WHERE player_id = ? AND position_key = ?", key
+            ).fetchone()
+            if card and card["active"]:
+                return card["id"]
+            if not finding["study_worthy"] or not finding["best_move_uci"]:
+                return None
+            values = {**_own_card(finding), "finding_id": finding_id, "active": 1}
+            return self._store_card(con, *key, card, values)
 
     def add_lichess_card(self, player_id: int, puzzle: dict, category: str) -> Optional[int]:
         """A card for a Lichess puzzle, or None if the player already has this position."""
@@ -947,6 +1023,45 @@ def _insert(con: sqlite3.Connection, table: str, values: dict) -> int:
 def _update(con: sqlite3.Connection, table: str, row_id: int, values: dict) -> None:
     assignments = ", ".join(f"{name} = ?" for name in values)
     con.execute(f"UPDATE {table} SET {assignments} WHERE id = ?", [*values.values(), row_id])
+
+
+def _own_card(finding: sqlite3.Row) -> dict:
+    return {
+        "source": "own",
+        "fen": finding["fen"],
+        "best_uci": finding["best_move_uci"],
+        "solution_uci": finding["solution_uci"] or finding["best_move_uci"],
+        "category": finding["category"],
+        "puzzle_type": finding["puzzle_type"] or ASKED,
+        "url": finding["url"] or "",
+    }
+
+
+def _identity_of(pgn: str) -> Sequence[str]:
+    game = chess.pgn.read_game(io.StringIO(pgn))
+    return game_identity(GameSource(game=game)) if game else ()
+
+
+def _games_where(
+    player_id: int,
+    result: Optional[str],
+    time_class: Optional[str],
+    user_color: Optional[str],
+    search: Optional[str],
+) -> Tuple[str, list]:
+    where, params = ["g.player_id = ?"], [player_id]
+    for column, value in (
+        ("result", result),
+        ("time_class", time_class),
+        ("user_color", user_color),
+    ):
+        if value:
+            where.append(f"g.{column} = ?")
+            params.append(value)
+    if search:
+        where.append("(instr(lower(g.opponent), lower(?)) OR instr(lower(g.opening), lower(?)))")
+        params += [search, search]
+    return " AND ".join(where), params
 
 
 def _without(row: sqlite3.Row, *names: str) -> dict:

@@ -213,6 +213,17 @@ def game_key(source: GameSource) -> str:
     return "pgn:" + hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:32]
 
 
+def game_identity(source: GameSource) -> Tuple[str, ...]:
+    """The game itself: players, date and moves, whatever address it is stored under.
+
+    Chess.com gives a game one address in its own list and another inside the PGN, so
+    ``game_key`` alone takes an old export and a fresh download for two games.
+    """
+    headers = source.game.headers
+    names = [headers.get(tag, "?").strip().casefold() for tag in ("White", "Black", "Date")]
+    return (*names, " ".join(move.uci() for move in source.game.mainline_moves()))
+
+
 def is_user_game(game: chess.pgn.Game, username: str) -> bool:
     user = username.strip().lower()
     return user in (
@@ -538,10 +549,10 @@ def _read_pgn(path_or_text: Union[str, Path]) -> Tuple[str, str]:
         raise UserFacingError(f"PGN file does not exist: {path}") from None
     except OSError as exc:
         raise UserFacingError(f"Could not read {path}: {exc.strerror or exc}") from exc
-    return _decode(data), path.resolve().as_uri()
+    return decode_pgn(data), path.resolve().as_uri()
 
 
-def _decode(data: bytes) -> str:
+def decode_pgn(data: bytes) -> str:
     """Older chess programs save PGN in the Windows encoding rather than UTF-8."""
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", errors="replace")

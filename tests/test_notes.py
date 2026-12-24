@@ -29,6 +29,7 @@ def values(before, after):
 class VerdictTests(unittest.TestCase):
     def test_words(self) -> None:
         self.assertEqual(notes.verdict(values(500, -500)), "You were winning, now you are losing.")
+        self.assertEqual(notes.verdict(values(500, 150)), "You were winning, now you are only a little better.")
         self.assertEqual(notes.verdict(values(150, 0)), "You were better, now you are about even.")
         self.assertEqual(notes.verdict(values(900, 500)), "You are still winning, but by less than before.")
         self.assertIn("already losing", notes.verdict(values(-400, -900)))

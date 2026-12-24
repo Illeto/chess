@@ -9,5 +9,6 @@ __pycache__/
 build/
 dist/
 .venv/
+.ruff_cache/
 .DS_Store
 .claude/settings.local.json
