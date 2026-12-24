@@ -34,11 +34,18 @@ def verdict_word(win: float) -> str:
     return "losing"
 
 
+def standing(cp: int) -> str:
+    """How the game stands for the player, in a word or two."""
+    return verdict_word(win_percent(cp))
+
+
 def verdict(finding: Mapping) -> str:
     """How the move changed the game, for example "You were winning, now you are losing."."""
     before_cp, after_cp = _int(finding, "eval_before_cp"), _int(finding, "eval_after_cp")
     before = verdict_word(_float(finding, "win_before", win_percent(before_cp)))
     after = verdict_word(_float(finding, "win_after", win_percent(after_cp)))
+    if before_cp >= MATE_THRESHOLD and after_cp <= -MATE_THRESHOLD:
+        return "You had a forced checkmate, now you are getting checkmated."
     if before_cp >= MATE_THRESHOLD > after_cp:
         if after == "winning":
             return "You had a forced checkmate. You are still winning, but the game goes on."
@@ -179,16 +186,16 @@ def _what_happened(
     if category == "missed_mate":
         return _mate_was_there(best, cp_before)
     if category in ("missed_free_capture", "missed_tactic"):
-        return _missed(best)
+        return _missed(best) or _quiet(board, move, reply)
     if cp_after <= -MATE_THRESHOLD:
         return _getting_mated(san, reply, cp_after)
     if category in _LOSS_CATEGORIES or _drops_pawn(category, reply) or reply.promotes:
         lost = _loss(board, move, reply)
         if lost:
             return lost
-    if category == "dropped_pawn" and classify.wins_pawn(best):
+    if category == "dropped_pawn" and classify.missed_pawn(best, cp_before):
         return _missed(best)
-    return _quiet(board, move, best, reply)
+    return _quiet(board, move, reply)
 
 
 def _drops_pawn(category: str, reply: Swing) -> bool:
@@ -224,7 +231,7 @@ def _mate_was_there(best: Swing, cp_before: int) -> str:
 
 def _loss(board: chess.Board, move: chess.Move, reply: Swing) -> str:
     """"After Ke7, White plays Qf7+ and wins your knight on e4." """
-    if reply.event is None:
+    if not reply.soon:
         return ""
     san = board.san(move)
     side = _colour(reply.steps[0].before.turn)
@@ -241,7 +248,7 @@ def _loss(board: chess.Board, move: chess.Move, reply: Swing) -> str:
     if classify.is_bad_trade(board, move, reply):
         return _bad_trade(board, move, reply, side)
 
-    prize = f"{_victim(reply, after, 'your')}{_price(reply)}"
+    prize = _prize(reply, after, "your")
     first = reply.steps[0].san
     if reply.event == 0:
         return f"After {san}, {side} plays {first} and wins {prize}."
@@ -254,10 +261,16 @@ def _loss(board: chess.Board, move: chess.Move, reply: Swing) -> str:
     return f"After {san}, {side} plays {first} and wins {prize} a few moves later: {_moves(reply, reply.event)}."
 
 
+def _prize(swing: Swing, start: chess.Board, owner: str) -> str:
+    """What is won, and for what: "your queen on g4 for a knight"."""
+    if swing.given and sum(VALUES[p] for p in swing.given) >= VALUES[swing.piece]:
+        # Naming one piece would make it sound like a bad deal: tell all of it.
+        return f"{_count(swing.won)}{_price(swing)}"
+    return f"{_victim(swing, start, owner)}{_price(swing)}"
+
+
 def _victim(swing: Swing, start: chess.Board, owner: str) -> str:
-    """"your knight on e4", or "two of your pawns" when only pawns fall."""
-    if swing.only_pawns and len(swing.won) > 1:
-        return f"{len(swing.won) if len(swing.won) > 2 else 'two'} pawns"
+    """"your knight on e4"."""
     text = f"{owner} {_name(swing.piece)}"
     loser = not swing.steps[swing.event].before.turn
     if start.piece_type_at(swing.square) == swing.piece and start.color_at(swing.square) == loser:
@@ -308,22 +321,22 @@ def _mechanism(swing: Swing, owner: str) -> str:
 
 
 def _missed(best: Swing) -> str:
-    if best.event is None or not best.steps:
+    if not best.soon:
         return ""
     event = best.steps[best.event]
     first = best.steps[0]
     if best.piece is None:
         return f"{_moves(best, best.event)} would have given you a new {_name(event.move.promotion)}."
     opponent = _colour(not first.before.turn)
-    victim = _victim(best, first.before, "the")
-    price = _price(best)
+    prize = _prize(best, first.before, "the")
     if best.event == 0 and best.won == [best.piece]:
+        victim, price = _victim(best, first.before, "the"), _price(best)
         free = " for free" if best.free else ""
         return f"{opponent} had left {victim} for you: {first.san} takes it{price or free}."
     if best.mechanism and best.mechanism_ply == 0:
         how = _mechanism(best, "the")
-        return f"{first.san} was a chance, {how}: after {_moves(best, best.event)} you win {victim}{price}."
-    return f"There was a chance to win {victim}{price}: {_moves(best, best.event)}."
+        return f"{first.san} was a chance, {how}: after {_moves(best, best.event)} you win {prize}."
+    return f"There was a chance to win {prize}: {_moves(best, best.event)}."
 
 
 def _better_idea(
@@ -401,7 +414,7 @@ def _already_attacked(board: chess.Board, move: chess.Move, reply: Swing) -> str
     return f"The {_name(reply.piece)} was already under attack before your move."
 
 
-def _quiet(board: chess.Board, move: chess.Move, best: Swing, reply: Swing) -> str:
+def _quiet(board: chess.Board, move: chess.Move, reply: Swing) -> str:
     san = board.san(move)
     answer = ""
     if reply.steps:
@@ -409,8 +422,6 @@ def _quiet(board: chess.Board, move: chess.Move, best: Swing, reply: Swing) -> s
     king_moved = board.piece_type_at(move.from_square) == chess.KING and not board.is_castling(move)
     if king_moved and board.has_castling_rights(board.turn):
         return f"{san} gives up the right to castle.{answer}"
-    if best.net <= 0 and reply.net <= 0:
-        return f"{san} does not cost material, but it makes your position worse.{answer}"
     return f"{san} makes your position worse.{answer}"
 
 
@@ -419,7 +430,11 @@ def _quiet(board: chess.Board, move: chess.Move, best: Swing, reply: Swing) -> s
 def punishment(
     board: chess.Board, move: chess.Move, reply_line: Sequence[chess.Move], cp_after: int
 ) -> str:
-    """Why a wrong answer is wrong, without naming the right one. Empty if not provable."""
+    """Why a wrong answer is wrong, without naming the right one. Empty if not provable.
+
+    The page shows only the opponent's first move, so only what falls to that move or the
+    next one is named.
+    """
     _, reply = classify.swings(board, move, [], reply_line)
     side = _colour(not board.turn)
     if cp_after <= -MATE_THRESHOLD:
@@ -430,11 +445,12 @@ def punishment(
     after.push(move)
     if after.is_stalemate():
         return "That is stalemate: the game would end in a draw."
-    if reply.event is None:
+    if reply.event is None or reply.event > 2:
         return ""
+    then = f"play {reply.steps[0].san} and then " if reply.event else ""
     if reply.piece is None:
-        return f"This lets {side} get a new {_name(reply.steps[reply.event].move.promotion)}."
-    return f"This lets {side} win {_victim(reply, after, 'your')}{_price(reply)}."
+        return f"This lets {side} {then}get a new {_name(reply.steps[reply.event].move.promotion)}."
+    return f"This lets {side} {then}win {_prize(reply, after, 'your')}."
 
 
 def _int(finding: Mapping, key: str) -> int:

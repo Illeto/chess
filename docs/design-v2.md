@@ -52,10 +52,20 @@ for friends, but needs accounts, storage and engine capacity.
   (multipv 2 before) with final numbers from the second pass.
 * Grading: the saved best move is always right. Otherwise right if win% drops <= 5 versus
   best, and if best mates in <= 3 the move must also force mate (mate-in-1 needs mate now).
+  A move that keeps +8 or more without a mate in sight is searched 6 plies deeper (at most 5
+  seconds) before it is refused. The analysis does the same before it reports a missed mate.
+* Repeated opening mistakes are graded with 7.5 points instead of 5, because several moves are
+  usually fine that early. The repeated move itself keeps the normal limit.
 
 ## Categories (decided by what the engine lines win or lose, then named)
 
 Material is counted along a line until quiet, with pawn 1, knight 3, bishop 3, rook 5, queen 9.
+Lines are read for 10 half-moves, and the same length is stored, so label and note agree.
+
+Only what falls **soon** counts: a piece within the first 5 half-moves, a pawn within the first
+3. On real games a deeper search confirmed nearly all of those, but only about half of what fell
+later. A pawn that could be won counts if the first move takes it or the player was already at
+least 0.5 ahead. What falls just as soon after the best move is not blamed on the move played.
 
 1. `walked_into_mate`: now getting mated, was not mated and not already below -500 cp.
 2. `missed_mate`: had a forced mate, gave it up.
@@ -65,6 +75,11 @@ Material is counted along a line until quiet, with pawn 1, knight 3, bishop 3, r
 4. Best line wins >= 2: `missed_free_capture` (first move just takes it) or `missed_tactic`.
 5. About a pawn either way: `dropped_pawn`.
 6. `positional_other`, shown as "Quiet mistakes", never ranked first when anything else exists.
+   It means "nothing clear enough to name", so its note never says that no material was lost.
+
+After a wrong answer the page shows only the opponent's first move, so the text names a piece
+only if it falls to that move or the opponent's next one. Otherwise it says that there is a
+better move.
 
 ## Puzzles
 
@@ -79,11 +94,17 @@ the first user move (max 3) only while the user's move stays clearly best (>= 10
 * A card is one position per player, keyed by FEN without move counters.
 * The schedule advances only on a first try, without a hint, when the card is new or due.
 * Wrong, shown or hinted: due again in 10 minutes, and repeated at the end of the session.
+* Missed 3 times in a day: waits for another day, also when more practice is asked for.
+* A reload continues the same try. A card that comes back after a miss gets one fresh try, and
+  another only after a different card.
 * Mastered: correct on 3 different days, or interval >= 21 days.
 * Today: due cards, then new own positions, then Lichess puzzles for the same weakness near
   the player's level. Default 10.
 * New own positions mix the three biggest weaknesses, roughly 2:1:1, so that one list is not
   ten of a kind. When one runs out the next moves up; `positional_other` always comes last.
+* Lichess puzzles always ask for a good move, so for a mistake like a hanging piece they train
+  the matching skill (`defensiveMove`, `hangingPiece`, `trappedPiece`). Forced mates are only
+  used for the two mate groups. Hint and advice come from the puzzle's own themes.
 * Lichess level starts near the player's rating and moves with results (aim: 75-80% right).
 * Old `progress.db` history is carried over by looking up its key when a card is created.
 
@@ -166,5 +187,6 @@ update_player(lib, site, username, settings, games=None, max_games=25, ..., prog
 old_runs(lib) -> list[dict] ; old_run_games(username, files) -> FetchResult
 
 # openings.py
-find_repeats(sources, username, engine, depth=12, min_count=2, min_loss=5.0, max_ply=20, should_stop=None) -> list[dict]
+find_repeats(sources, username, engine, depth=12, min_count=2, min_loss=10.0, max_ply=20, should_stop=None) -> list[dict]
+#   A move only counts if it changes how the game stands, for example from about even to worse.
 ```

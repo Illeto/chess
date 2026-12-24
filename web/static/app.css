@@ -315,6 +315,7 @@ h2:focus,
 .actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.6rem;
 }
 
@@ -755,10 +756,6 @@ main > h1 + .lead {
 
 /* ---------- today ---------- */
 
-#update-notice .notice {
-  margin-bottom: 1.5rem;
-}
-
 .hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 21rem);
@@ -851,6 +848,10 @@ main > h1 + .lead {
   flex: 1 1 100%;
 }
 
+#update-notice {
+  flex: 1 1 100%;
+}
+
 #check-bar {
   grid-column: 1 / -1;
 }
@@ -913,6 +914,7 @@ main > h1 + .lead {
 }
 
 .moments,
+.repeats,
 .revisit {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
@@ -935,6 +937,22 @@ main > h1 + .lead {
   display: grid;
   gap: 0.15rem;
   line-height: 1.35;
+}
+
+#repeats {
+  padding-top: 1.8rem;
+  border-top: 1px solid var(--rule);
+}
+
+.repeat {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.9rem;
+}
+
+.repeat .actions {
+  margin-top: 0.5rem;
 }
 
 .moments a:hover strong,

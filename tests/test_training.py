@@ -20,6 +20,8 @@ from tests.test_library import (
     make_finding,
     make_repeat,
 )
+from tests.test_scoring import FakeEngine as TableEngine
+from tests.test_scoring import after
 
 DAY = 86400.0
 NOON = 1_767_268_800.0  # 2026-01-01 12:00 UTC: early enough and late enough in most zones
@@ -254,12 +256,62 @@ class AnswerTests(TrainingCase):
         self.assertIn("lichess.org", out["url"])
 
     def test_repeat_card_explains_the_habit(self) -> None:
-        self.lib.save_repeats(self.player, [make_repeat()])
+        self.lib.save_repeats(
+            self.player, [make_repeat(eval_before_cp=20, eval_after_cp=-150)]
+        )
         card = self.lib.cards(self.player)[0]["id"]
         self.assertEqual(training.position(self.lib, card)["context"]["times_reached"], 5)
         shown = training.reveal(self.lib, card)
-        self.assertIn("5 games", shown["note"])
+        self.assertEqual(
+            shown["note"],
+            "You reached this position in 5 games and played f3 in 3 of them. "
+            "That move takes you from about even to worse. e4 is better.",
+        )
         self.assertEqual(shown["played_san"], "f3")
+
+
+    def test_repeat_card_is_graded_loosely_except_for_the_habit(self) -> None:
+        self.lib.save_repeats(self.player, [make_repeat()])  # f3 instead of e4
+        card = self.lib.cards(self.player)[0]["id"]
+        training.position(self.lib, card)
+        # Both cost about 6 points: more than usual, less than a repeat card allows.
+        table = {"e2e4": 40, "f2f3": -25, "g1f3": -25}
+        engine = TableEngine({after(chess.STARTING_FEN, uci): (cp, []) for uci, cp in table.items()})
+        self.assertFalse(training.answer(self.lib, card, "f2f3", engine=engine)["correct"])
+        self.assertTrue(training.answer(self.lib, card, "g1f3", engine=engine)["correct"])
+
+    def test_lichess_card_is_named_by_what_it_asks_for(self) -> None:
+        """A checkmate filed under a hanging piece still gets a hint about checkmate."""
+        p = {**puzzle(1), "themes": "hangingPiece mateIn1", "fen": TWO_MATES_FEN, "solution_uci": "a1a8"}
+        card = self.lib.add_lichess_card(self.player, p, "hung_piece")
+        training.position(self.lib, card)
+        hint = training.hint(self.lib, card)
+        self.assertEqual(
+            hint["text"], "Look at your rook on a1. There is a forced checkmate."
+        )
+        self.assertEqual(hint["theme"], "")
+        shown = training.reveal(self.lib, card)
+        self.assertEqual((shown["category"], shown["category_label"]), ("missed_mate", "Checkmate"))
+        self.assertEqual(self.lib.card(card)["category"], "hung_piece")  # the drill it is in
+
+    def test_reload_of_a_second_look_keeps_the_hint(self) -> None:
+        card = self.own_card()
+        self.miss(card)
+        training.position(self.lib, card, again=True, now=NOON + 1)
+        training.hint(self.lib, card, now=NOON + 2)
+        training.position(self.lib, card, again=True, now=NOON + 3)  # the page is reloaded
+        out = training.answer(self.lib, card, "h5f7", now=NOON + 4)
+        self.assertTrue(out["done"])
+        self.assertFalse(out["clean"])
+
+    def test_a_card_left_twice_gets_a_fresh_try_after_another_card(self) -> None:
+        card, other = self.own_card(), self.lichess_card()
+        self.miss(card)
+        training.position(self.lib, card, again=True, now=NOON + 1)
+        training.hint(self.lib, card, now=NOON + 2)
+        self.solve(other, NOON + 3)
+        training.position(self.lib, card, again=True, now=NOON + 4)
+        self.assertTrue(training.answer(self.lib, card, "h5f7", now=NOON + 5)["clean"])
 
 
 class ScheduleTests(TrainingCase):
@@ -361,6 +413,8 @@ class TodayTests(TrainingCase):
             self.assertEqual(self.ids(NOON + i, size=1), [card])
             self.miss(card, NOON + i)
         self.assertEqual(self.ids(NOON + 10, size=1), [])
+        # More practice does not bring it back either, although it is due again.
+        self.assertNotIn(card, self.ids(NOON + 720, size=1, extra=True))
         self.assertIn(card, self.ids(NOON + DAY, size=1))
 
     def test_order(self) -> None:
@@ -516,6 +570,7 @@ class PlayoutTests(TrainingCase):
             history = out["history"]
             self.assertEqual(out["finished"], i == 9)
         self.assertTrue(out["held"])
+        self.assertEqual(out["message"], "You are clearly winning now. Well played.")
         row = training.get_playout(self.lib, self.id)
         self.assertEqual((row["status"], row["tries"], row["wins"]), ("won", 1, 1))
 

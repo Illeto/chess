@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 THOROUGHNESS = {"quick": (8, 14), "normal": (10, 16), "deep": (13, 20)}
 ACTIVE = ("queued", "running")
 KEEP = 30  # finished jobs to remember
+ESTIMATE_AFTER = 3  # games; one alone can be five times as long as the next
 
 
 class Cancelled(Exception):
@@ -53,11 +54,18 @@ class Job:
         self.created_at = time.time()
         self.finished_at: Optional[float] = None
         self._phase_started = time.time()
+        self._seconds_left: Optional[int] = None
         self._cancel = threading.Event()
 
     def progress(self, phase: str, done: int, total: int, label: str) -> None:
         if phase != self.phase:
             self._phase_started = time.time()
+            self._seconds_left = None
+        elif done > self.done and done >= ESTIMATE_AFTER:
+            # Only when something is finished: counting the time a long game is taking as if
+            # it were done would make the estimate climb while the player watches.
+            left = round((time.time() - self._phase_started) / done * (total - done))
+            self._seconds_left = min(left, self._seconds_left or left)
         self.phase, self.done, self.total, self.label = phase, done, total, label
 
     def cancel(self) -> None:
@@ -67,10 +75,8 @@ class Job:
         return self._cancel.is_set()
 
     def seconds_left(self) -> Optional[int]:
-        """An estimate once something has been finished in this phase."""
-        if self.status != "running" or not 0 < self.done < self.total:
-            return None
-        return round((time.time() - self._phase_started) / self.done * (self.total - self.done))
+        """An estimate once a few games are finished. It never goes up."""
+        return self._seconds_left if self.status == "running" else None
 
     def public(self) -> dict:
         return {
@@ -160,11 +166,11 @@ class Runner:
             ),
         )
 
-    def install_engine(self) -> Job:
+    def install_engine(self, again: bool = False) -> Job:
         def work(job: Job) -> None:
             job.progress("downloading", 0, 0, "Getting the chess engine")
             engine_pool.close()  # Windows cannot replace a program that is running
-            engine_install.install(progress_cb=self._download(job, "Getting the chess engine"))
+            engine_install.install(force=again, progress_cb=self._download(job, "Getting the chess engine"))
 
         return self._add("engine", Job("engine", ("engine",), work))
 
@@ -298,18 +304,24 @@ class Runner:
                 self.lib.remove_player(player["id"])
                 raise Cancelled
 
-        update = pipeline.update_player(
-            self.lib,
-            site,
-            username,
-            settings,
-            games=games,
-            max_games=max_games,
-            time_class=time_class,
-            progress=job.progress,
-            on_player=on_player,
-            should_stop=job.cancelled,
-        )
+        try:
+            update = pipeline.update_player(
+                self.lib,
+                site,
+                username,
+                settings,
+                games=games,
+                max_games=max_games,
+                time_class=time_class,
+                progress=job.progress,
+                on_player=on_player,
+                should_stop=job.cancelled,
+            )
+        finally:
+            # Stopped, or the engine broke, before there was anything to keep.
+            player_id = job.about.get("player_id")
+            if player_id and not self.lib.get_player(player_id):
+                job.about["player_id"] = None
         job.result = {
             "new_games": update.new_games,
             "already_known": update.already_known,

@@ -28,6 +28,12 @@ VALUES = {
 }
 SLIDERS = (chess.BISHOP, chess.ROOK, chess.QUEEN)
 ALREADY_LOST_CP = -500
+# Checked against deeper searches: what falls within a few moves nearly always really falls,
+# what falls later is a coin toss. So a line is read this far to see how the captures end ...
+LINE_PLIES = 10
+SOON_PLY = 4  # ... but only a piece that falls by here (the opponent's third move) is named,
+SOON_PAWN_PLY = 2  # and a pawn by here. Plies count from 0.
+MISSED_PAWN_CP = 50  # a pawn that takes a move to win must show in the evaluation too
 
 
 @dataclass
@@ -65,16 +71,22 @@ class Swing:
     @property
     def serious(self) -> bool:
         """More than a pawn: two points, or a piece for which only pawns come back soon."""
-        if self.event is None:
+        if not self.soon:
             return False
         if self.net >= 2:
             return True
         return (
             self.piece is not None
             and VALUES[self.piece] >= 3
-            and self.event <= 2
             and all(piece == chess.PAWN for piece in self.given)
         )
+
+    @property
+    def soon(self) -> bool:
+        """Does it happen early enough on the line to be believed, and to be seen?"""
+        if self.event is None:
+            return False
+        return self.event <= (SOON_PAWN_PLY if self.piece == chess.PAWN else SOON_PLY)
 
     @property
     def only_pawns(self) -> bool:
@@ -129,7 +141,7 @@ def read_line(
     ``played`` is the move that led to ``board``; what it captured counts against the
     gainer, so answering a capture with an equal one wins nothing.
     """
-    steps = walk(board, moves)
+    steps = walk(board, moves[:LINE_PLIES])
     totals = [-played.gain if played else 0]
     swing = Swing(steps=steps, net=totals[0])
     for step in steps:
@@ -160,7 +172,8 @@ def read_line(
 
 
 def _settle_accounts(swing: Swing, gainer: chess.Color, played: Optional[Step]) -> None:
-    """Cross out equal trades, then make the most valuable piece left over the event.
+    """Cross out equal trades, then make the most valuable piece left over the event,
+    looking first at what falls soon.
 
     In "queen takes queen, rook takes queen, bishop takes knight" the knight is what was
     won, not the queen.
@@ -200,11 +213,15 @@ def _settle_accounts(swing: Swing, gainer: chess.Color, played: Optional[Step]) 
             cross_out(item, match)
     # ... then the same or an equal piece anywhere, keeping the event as long as possible.
     won.sort(key=lambda item: (item[1] == swing.event, item[1]))
+    all_won, all_given = list(won), list(given)
     for same in (lambda a, b: a == b, lambda a, b: VALUES[a] == VALUES[b]):
         for item in list(won):
             match = next((other for other in given if same(other[0], item[0])), None)
             if match:
                 cross_out(item, match)
+    if swing.event <= SOON_PLY and not any(ply <= SOON_PLY for _, ply in won):
+        # What fell first was only matched by an equal piece much later: tell the whole deal.
+        won, given = all_won, all_given
     swing.won = [piece for piece, _ in won]
     swing.given = [piece for piece, _ in given]
     if promotion is not None:
@@ -215,7 +232,8 @@ def _settle_accounts(swing: Swing, gainer: chess.Color, played: Optional[Step]) 
         swing.event = None
         return
     swing.piece, swing.event = max(
-        won, key=lambda item: (VALUES[item[0]], item[1] == swing.event, -item[1])
+        won,
+        key=lambda item: (item[1] <= SOON_PLY, VALUES[item[0]], -item[1]),
     )
     swing.square = trace_back(swing.steps, swing.event, swing.steps[swing.event].captured_square)
 
@@ -414,10 +432,13 @@ def classify(
         material_missed=max(0, best.net),
     )
     # What the move itself cost: a piece that falls in the best line too was already gone.
+    # Another loss on the best line does not make this one free.
     cost = reply.net + best.net
-    lost = reply.serious and cost >= min(2, reply.net)
+    gone = best.net < 0 and _falls_anyway(board, your_move, best_line, reply)
+    lost_cost = cost if gone else reply.net + max(0, best.net)
+    lost = reply.serious and lost_cost >= min(2, reply.net)
     missed = best.serious and cost >= min(2, best.net)
-    if reply.event is not None and reply.piece and cost >= 1:
+    if reply.soon and reply.piece and lost_cost >= 1:
         result.lost_piece = chess.piece_name(reply.piece)
         if after.piece_type_at(reply.square) == reply.piece:
             result.lost_square = chess.square_name(reply.square)
@@ -451,14 +472,32 @@ def classify(
         result.category = "missed_mate"
         result.motifs = ["mate"]
         return result
-    if cost >= 1 and (wins_pawn(reply) or wins_pawn(best)):
+    if (lost_cost >= 1 and wins_pawn(reply)) or (cost >= 1 and missed_pawn(best, cp_before)):
         result.category = "dropped_pawn"
     return result
 
 
+def _falls_anyway(
+    board: chess.Board, your_move: chess.Move, best_line: Sequence[chess.Move], reply: Swing
+) -> bool:
+    """Does the piece the opponent wins after ``your_move`` fall just as soon after the best
+    move?"""
+    if reply.square is None:
+        return False
+    fate = read_line(board, best_line, not board.turn)
+    before = your_move.from_square if reply.square == your_move.to_square else reply.square
+    return fate.square == before and fate.event <= SOON_PLY + 1
+
+
 def wins_pawn(swing: Swing) -> bool:
     """A pawn (or two) falls soon enough for the move to be the reason."""
-    return swing.only_pawns and swing.event <= 4
+    return swing.only_pawns and swing.soon
+
+
+def missed_pawn(best: Swing, cp_before: int) -> bool:
+    """Was there a pawn to win? A pawn the opponent only offers later on the line, in a
+    level position, was not."""
+    return wins_pawn(best) and (best.event == 0 or cp_before >= MISSED_PAWN_CP)
 
 
 def swings(

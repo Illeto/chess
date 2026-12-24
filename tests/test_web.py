@@ -1,6 +1,7 @@
 import io
 import json
 import re
+import sys
 import threading
 import time
 import unittest
@@ -220,6 +221,15 @@ class PracticeTests(WebCase):
         slip = self.finding(study=False)
         self.assertEqual(self.post(f"{self.base}/findings/{slip['id']}/card", status=400)["code"], "too_small")
 
+    def test_a_preview_opens_no_new_showing(self) -> None:
+        card = self.finding()["card_id"]
+        self.get(f"{self.base}/cards/{card}")
+        self.post(f"{self.base}/cards/{card}/hint")
+        before = self.lib.card(card)
+        shown = self.get(f"{self.base}/cards/{card}?preview=1&again=1")
+        self.assertEqual(shown, {"id": card, "fen": before["fen"], "side": "white"})
+        self.assertEqual(self.lib.card(card), before)
+
     def test_practice_of_one_weakness(self) -> None:
         cards = self.get(f"{self.base}/today?category=missed_tactic&size=3")["cards"]
         self.assertEqual({self.lib.card(c["id"])["category"] for c in cards}, {"missed_tactic"})
@@ -293,11 +303,19 @@ class PageTests(WebCase):
 
     def test_every_endpoint_is_documented(self) -> None:
         text = (Path(__file__).parent.parent / "docs" / "api.md").read_text(encoding="utf-8")
-        for rule in self.client.application.url_map.iter_rules():
-            if rule.endpoint.startswith("api.") and rule.endpoint != "api.unknown":
-                last = re.sub(r"<[^>]*>", "", rule.rule).rstrip("/").rpartition("/")[2]
-                with self.subTest(rule=rule.rule):
-                    self.assertIn(last, text)
+        headings = "\n".join(re.findall(r"^### (.*)", text, re.MULTILINE))
+        documented = re.findall(r"`(GET|POST|DELETE) (/[^`]*)`", headings)
+        real = [
+            (method, rule.rule)
+            for rule in self.client.application.url_map.iter_rules()
+            if rule.endpoint.startswith("api.") and rule.endpoint != "api.unknown"
+            for method in rule.methods - {"HEAD", "OPTIONS"}
+        ]
+
+        def plain(endpoints) -> list:
+            return sorted((method, re.sub(r"<[^>]*>", "<>", path)) for method, path in endpoints)
+
+        self.assertEqual(plain(documented), plain(real))
 
 
 def make_result(source, settings):
@@ -359,10 +377,13 @@ class JobTests(PipelineCase):
         self.go.release(2)
         job = self.wait(first["job"]["id"], lambda job: job["done"] == 2)
         self.assertEqual((job["phase"], job["total"], job["player_id"]), ("analyzing", 5, self.player))
+        self.assertIsNone(job["seconds_left"])  # two games say too little
+        self.go.release(1)
+        job = self.wait(first["job"]["id"], lambda job: job["done"] == 3)
         self.assertIsNotNone(job["seconds_left"])
         active = self.client.get("/api/status").get_json()["jobs"]  # as after a reload
         self.assertEqual([j["id"] for j in active], [job["id"]])
-        self.go.release(3)
+        self.go.release(2)
         job = self.finished(job["id"])
         self.assertEqual((job["status"], job["result"]["new_games"]), ("done", 5))
         self.assertEqual(self.client.get("/api/jobs").get_json()["jobs"], [])
@@ -446,7 +467,8 @@ class JobTests(PipelineCase):
             self.assertEqual((refused.status_code, refused.get_json()["code"]), (409, "engine_missing"))
             wait = threading.Event()
 
-            def install(progress_cb):
+            def install(force, progress_cb):
+                self.assertFalse(force)
                 progress_cb(5, 10)
                 wait.wait(10)
 
@@ -460,6 +482,67 @@ class JobTests(PipelineCase):
                 wait.set()
                 self.assertEqual(self.finished(queued["job"]["id"])["status"], "done")
         self.assertEqual(self.client.post("/api/engine/install", json={}).status_code, 409)
+        with mock.patch.object(engine_install, "install") as install:
+            again = self.client.post("/api/engine/install", json={"again": True}).get_json()["job"]
+            self.assertEqual(self.finished(again["id"])["status"], "done")
+        self.assertTrue(install.call_args.kwargs["force"])
+
+    def test_a_wrong_name_is_reported_before_the_engine_download(self) -> None:
+        missing = engine_install.UserFacingError("none")
+        no_player = engine_install.UserFacingError("There is no such player.")
+        body = {"username": "typo", "install_engine": True}
+        with mock.patch.object(engine_pool, "resolve_engine", side_effect=missing), mock.patch.object(
+            engine_install, "install"
+        ) as install, mock.patch.object(sources, "check_player", side_effect=no_player) as check:
+            refused = self.client.post("/api/players", json=body)
+            self.assertEqual((refused.status_code, refused.get_json()["error"]), (400, str(no_player)))
+            self.assertEqual(self.runner.list(active_only=False), [])
+            check.side_effect = None
+            self.go.release(5)
+            started = self.client.post("/api/players", json=body).get_json()
+            self.assertEqual(started["engine_job"]["kind"], "engine")
+            self.assertEqual(self.finished(started["job"]["id"])["status"], "done")
+        install.assert_called_once()
+
+    def test_seconds_left_waits_and_never_grows(self) -> None:
+        job = jobs.Job("analysis", ("x",), lambda j: None)
+        job.status = "running"
+        with mock.patch.object(jobs.time, "time") as now:
+            shown = []
+            for done, at in ((0, 0), (1, 1), (2, 2), (3, 30), (4, 35), (5, 200), (6, 201)):
+                now.return_value = at
+                job.progress("analyzing", done, 25, "")
+                now.return_value = at + 20  # a long game must not push it up either
+                shown.append(job.seconds_left())
+        self.assertEqual(shown[:3], [None, None, None])
+        self.assertEqual(shown[3], 220)
+        self.assertEqual(shown[3:], sorted(shown[3:], reverse=True))
+
+    def test_a_broken_engine_is_a_failure_not_nothing_new(self) -> None:
+        def crash(settings, games, on_game=None, should_stop=None, progress_cb=None):
+            for source in games:
+                if should_stop():
+                    break
+                result = make_result(source, settings)
+                result.error = "EngineTerminatedError: gone"
+                on_game(result)
+
+        self.lib.remove_player(self.player)
+        with mock.patch.object(analysis, "run_analysis", crash):
+            job = self.finished(self.start()["job"]["id"])
+        self.assertEqual((job["status"], job["player_id"]), ("failed", None))
+        self.assertIn("engine", job["error"])
+        self.assertEqual(self.lib.players(), [])
+
+    def test_last_checked_counts_checks_that_find_nothing(self) -> None:
+        self.go.release(10)
+        self.finished(self.start()["job"]["id"])
+        with self.lib.write() as con:
+            con.execute("UPDATE games SET analyzed_at = 1000")
+            con.execute("UPDATE players SET checked_at = 1000")
+        self.finished(self.start()["job"]["id"])
+        player = self.client.get(f"/api/players/{self.player}").get_json()["player"]
+        self.assertGreater(player["last_checked_at"], time.time() - 60)
 
     def test_puzzle_download(self) -> None:
         with mock.patch.object(puzzledb, "download_and_build", return_value=7):
@@ -503,6 +586,38 @@ class SharedEngineTests(unittest.TestCase):
             self.assertEqual(len(started), 3)
             shared.close()
 
+    def test_a_hung_engine_is_given_up(self) -> None:
+        script = (
+            "import sys\n"
+            "for line in sys.stdin:\n"
+            "    word = line.split()[0]\n"
+            "    reply = {'uci': 'id name Stuck\\nuciok', 'isready': 'readyok'}.get(word)\n"
+            "    if reply: print(reply, flush=True)\n"
+        )
+        make = chess.engine.SimpleEngine.popen_uci
+
+        def popen(_path):
+            return make([sys.executable, "-c", script], timeout=2)
+
+        def judge(engine):
+            if engine is None:
+                return "stored answer"
+            return engine.analyse(chess.Board(), limit)
+
+        with mock.patch.object(engine_pool, "resolve_engine", lambda: "x"), mock.patch.object(
+            chess.engine.SimpleEngine, "popen_uci", popen
+        ), mock.patch.object(engine_pool, "MAX_SECONDS", 0.1):
+            limit = engine_pool.in_time(training.DEFAULT_LIMIT)
+            shared = engine_pool.SharedEngine()
+            self.addCleanup(shared.close)
+            result = []
+            worker = threading.Thread(target=lambda: result.append(shared.run(judge)), daemon=True)
+            worker.start()
+            worker.join(15)
+        self.assertEqual(result, ["stored answer"])
+        for used in (api.GRADE_LIMIT, api.PLAYOUT_LIMIT):
+            self.assertIsNotNone(used.time)
+
 
 @unittest.skipUnless(HAVE_ENGINE, "Stockfish not available")
 class EngineTests(WebCase):
@@ -526,7 +641,12 @@ class EngineTests(WebCase):
         self.assertEqual(self.post(f"{path}/start")["playout"]["tries"], 1)
         moved = self.post(f"{path}/move", {"move": "Qe2", "history": []})
         self.assertEqual(moved["history"][0], "d1e2")
-        self.assertEqual(self.get(path)["playout"]["history"], moved["history"])
+        again = self.get(path)["playout"]  # after a reload
+        self.assertEqual(again["history"], moved["history"])
+        self.assertEqual(again["take_back"], moved["take_back"])
+        self.assertEqual((again["take_back"]["fen"], again["take_back"]["history"]), (PLAYOUT_FEN, []))
+        other = self.post(f"{path}/move", {"move": "Qd2", "history": again["take_back"]["history"]})
+        self.assertIsNone(other["take_back"])
         self.assertEqual(self.post(f"{path}/give-up")["playout"]["status"], "given_up")
         self.post(f"{path}/move", {"move": "e1e2", "history": "d1e2"}, 400)
 

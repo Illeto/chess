@@ -132,6 +132,25 @@ class AnalyzeGameTests(unittest.TestCase):
         self.assertTrue(finding.study_worthy)
         self.assertEqual((finding.eval_before, finding.puzzle_type), ("M+1", "win"))
 
+    def test_a_move_that_still_forces_checkmate_is_no_missed_mate(self) -> None:
+        played = "e4 e5 Qh5 Nc6 Bc4 Nf6"
+
+        class Deeper(ScriptedEngine):
+            def analyse(self, board, limit, **kwargs):
+                info = super().analyse(board, limit, **kwargs)
+                if limit.depth > AnalysisSettings.verify_depth and not board.turn:
+                    info["score"] = chess.engine.PovScore(chess.engine.Mate(4), chess.WHITE)
+                return info
+
+        table = {
+            played: (chess.engine.Mate(3), "Qxf7#"),
+            f"{played} Qxe5+": (1500, "Nxe5"),
+        }
+        pgn = '[White "Tester"]\n[Black "Other"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxe5+ Nxe5 *'
+        for engine, found in ((ScriptedEngine(table), 1), (Deeper(table), 0)):
+            result = analysis.analyze_game(source(pgn), 1, settings(), engine)
+            self.assertEqual(len([f for f in result.findings if f.your_move_san == "Qxe5+"]), found)
+
     def test_clock(self) -> None:
         pgn = (
             '[White "Other"]\n[Black "Tester"]\n[TimeControl "60+2"]\n\n'

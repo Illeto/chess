@@ -130,6 +130,21 @@ class QueryTests(HomeTestCase):
         self.assertEqual(self.query([], 5), [])
         self.assertEqual(self.query(["fork"], 0), [])
 
+    def test_checkmates_only_when_asked_for(self) -> None:
+        self.build(
+            [row(f"m{n}", themes="mateIn1 hangingPiece") for n in range(5)]
+            + [row("free1", themes="hangingPiece")]
+        )
+        self.assertEqual(ids(self.query(["hangingPiece"], 5, rating=800)), ["free1"])
+        self.assertEqual(len(self.query(["mateIn1", "hangingPiece"], 6, rating=800)), 6)
+
+    def test_skill_says_what_the_puzzle_asks_for(self) -> None:
+        self.assertEqual(puzzledb.skill("hangingPiece mateIn1 short").category, "missed_mate")
+        self.assertEqual(puzzledb.skill("hangingPiece").category, "missed_free_capture")
+        self.assertEqual(puzzledb.skill("middlegame fork").label, "Fork")
+        self.assertEqual(puzzledb.skill("defensiveMove").category, "hung_piece")
+        self.assertEqual(puzzledb.skill("").hint, "")
+
     def test_missing_damaged_and_old_files_are_ignored(self) -> None:
         full = puzzledb.default_db_path()
         self.assertEqual(puzzledb.query(["fork"], 5, db_path=full), [])
@@ -173,6 +188,8 @@ class StarterPackTests(HomeTestCase):
                 with self.subTest(category=category, rating=rating):
                     got = puzzledb.query(themes, 20, rating=rating, seed=1)
                     self.assertEqual(len(got), 20)
+                    if category not in ("missed_mate", "walked_into_mate"):
+                        self.assertFalse([p for p in got if "mateIn" in p["themes"]])
                     self.assertTrue(all(abs(p["rating"] - rating) <= 300 for p in got))
 
     def test_full_download_wins_but_starter_ids_still_resolve(self) -> None:

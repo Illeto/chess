@@ -100,6 +100,7 @@ function go() {
 
 async function next() {
   const mine = ++turn;
+  line.pause();
   if (single) return card ? location.assign(comeFrom || page("today")) : open(single, false, mine);
   const { cards, summary } = await get(ofPlayer(listPath));
   if (mine !== turn) return undefined;
@@ -113,6 +114,7 @@ async function next() {
 async function open(id, again, mine, summary) {
   const found = await get(ofPlayer(`cards/${id}${again ? "?again=1" : ""}`));
   if (mine !== turn) return;
+  line.pause(); // it can be started again while the next position loads
   card = { ...found, again };
   hinted = null;
   if (summary) tally(summary);
@@ -127,7 +129,7 @@ function origin({ context, again }) {
   if (context.source === "lichess") return "A puzzle from Lichess that fits your weaknesses.";
   const seen = context.seen_before ? " You have practised it before." : "";
   if (context.times_reached) {
-    return `You reached this position in ${count(context.times_reached, "game")}.${seen}`;
+    return `You reached this position in ${count(context.times_reached, "recent game")}.${seen}`;
   }
   const when = day(context.date);
   const game = context.opponent ? `against ${context.opponent}${when ? `, ${when}` : ""}` : "";
@@ -298,7 +300,7 @@ function explain(sheet, outcome, from) {
   line.set({ start: sheet.start_fen, steps: sheet.line, side: card.side, kind: "good" });
   const played = sheet.played_san && !(sheet.note || "").includes(sheet.played_san) && sheet.played_san !== sheet.best_san;
   const note = el("p", { class: "why", text: sheet.note || "" });
-  const onward = primary(single ? (comeFrom ? "Back to the game" : "Back") : "Next", () => busy(onward, () => go()));
+  const onward = primary(single ? (comeFrom.includes("/games/") ? "Back to the game" : "Back") : "Next", () => busy(onward, () => go()));
   present(
     `${outcome.text} ${sheet.note || ""}`,
     [
@@ -414,7 +416,7 @@ const typed = typedMoves({
 
 if (comeFrom) {
   $("#leave").href = comeFrom;
-  $("#leave").textContent = comeFrom.includes("/games/") ? "The game" : "Practice";
+  $("#leave").textContent = comeFrom.includes("/games/") ? "The game" : comeFrom.includes("/weaknesses") ? "Weaknesses" : "Practice";
 }
 get("/api/status").then((status) => (aiNotes = status.ai_notes)).catch(() => {});
 if (category) {

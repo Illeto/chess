@@ -19,6 +19,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -107,6 +108,21 @@ def validate_username(site: str, username: str) -> str:
     return name
 
 
+def check_player(site: str, username: str, pgn: Optional[str] = None) -> None:
+    """Raise if there is no such player, as cheaply as possible.
+
+    For before the engine download, so that a mistyped name is not found out only after it.
+    """
+    name = validate_username(site, username)
+    if pgn is not None:
+        tags = re.findall(r'^\s*\[(?:White|Black)\s+"((?:[^"\\]|\\.)*)"', pgn, re.MULTILINE)
+        players = Counter(re.sub(r"\\(.)", r"\1", tag).strip() for tag in tags)
+        if players and name.lower() not in {player.lower() for player in players}:
+            raise _nobody_called(name, players)
+    elif _is_closed(_fetch_json(_account_url(site, name), site, name)):
+        raise _closed_error(site, name)
+
+
 def fetch_games(
     site: str,
     username: str,
@@ -164,7 +180,7 @@ def load_pgn(path_or_text: Union[str, Path], username: str) -> FetchResult:
     name = validate_username("pgn", username)
     text, archive_url = _read_pgn(path_or_text)
     result = FetchResult(display_name=name)
-    others: Dict[str, int] = {}
+    others: Dict[str, int] = Counter()
     any_game = False
     for game in _iter_pgn(io.StringIO(text)):
         if not _has_moves(game):
@@ -172,9 +188,7 @@ def load_pgn(path_or_text: Union[str, Path], username: str) -> FetchResult:
         any_game = True
         if not is_user_game(game, name):
             for color in ("White", "Black"):
-                player = game.headers.get(color, "?").strip()
-                if player not in ("", "?"):
-                    others[player] = others.get(player, 0) + 1
+                others[game.headers.get(color, "?").strip()] += 1
             continue
         if not _is_standard(game):
             result.skipped_variants += 1
@@ -195,9 +209,14 @@ def load_pgn(path_or_text: Union[str, Path], username: str) -> FetchResult:
             f"All of {name}'s games in that PGN are variants. "
             "Blunder Lab only looks at standard chess."
         )
-    names = sorted(others, key=lambda player: -others[player])[:5]
+    raise _nobody_called(name, others)
+
+
+def _nobody_called(name: str, players: Dict[str, int]) -> UserFacingError:
+    known = [player for player in players if player not in ("", "?")]
+    names = sorted(known, key=lambda player: -players[player])[:5]
     hint = f" It has games by: {', '.join(names)}." if names else ""
-    raise UserFacingError(f"No games by {name!r} in that PGN.{hint}")
+    return UserFacingError(f"No games by {name!r} in that PGN.{hint}")
 
 
 def game_key(source: GameSource) -> str:
@@ -627,9 +646,7 @@ def _raise_no_games(
 ) -> None:
     """Say why nothing came back, and what to try instead."""
     if _account_closed(site, username):
-        raise UserFacingError(
-            f"The {SITE_NAMES[site]} account {username!r} is closed, so its games are not available."
-        )
+        raise _closed_error(site, username)
     kind = f"{time_class} " if time_class else ""
     period = " in that period" if dated else ""
     message = f"{username} has no {kind}games on {SITE_NAMES[site]}{period}."
@@ -649,12 +666,24 @@ def _raise_no_games(
 
 def _account_closed(site: str, username: str) -> bool:
     """Closed accounts can answer with an empty list of games, which would puzzle people."""
-    template = CHESSCOM_PLAYER_URL if site == "chesscom" else LICHESS_USER_URL
     try:
-        url = template.format(username=urllib.parse.quote(username.lower()))
-        data = _fetch_json(url, site, username)
+        return _is_closed(_fetch_json(_account_url(site, username), site, username))
     except UserFacingError:
         return False  # the plain "no games" message is still true
+
+
+def _account_url(site: str, username: str) -> str:
+    template = CHESSCOM_PLAYER_URL if site == "chesscom" else LICHESS_USER_URL
+    return template.format(username=urllib.parse.quote(username.lower()))
+
+
+def _closed_error(site: str, username: str) -> UserFacingError:
+    return UserFacingError(
+        f"The {SITE_NAMES[site]} account {username!r} is closed, so its games are not available."
+    )
+
+
+def _is_closed(data: Dict[str, object]) -> bool:
     return bool(data.get("disabled")) or str(data.get("status", "")).startswith("closed")
 
 

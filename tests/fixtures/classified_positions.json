@@ -382,5 +382,101 @@
   "motifs": "",
   "lost": "knight g5",
   "what": "After Nxg5, Black plays Bxb1 and wins your knight on g5 for a pawn next: Bxb1 Rxb1 fxg5."
+ },
+ {
+  "fen": "1r2b1k1/6p1/1qp1p2p/n2r4/3P2N1/2PBB2P/PP3PP1/R4RK1 b - - 0 1",
+  "move": "b6b2",
+  "best_line": "c6c5 d4c5 b6d8 d3e4 h6h5 e4d5 d8d5 g4h2 b8b2 a1d1",
+  "reply_line": "a1b1 d5d8 b1b2 b8b2 f1a1 c6c5 g4e5 c5d4 e3d4 a5c6",
+  "cp_before": 499,
+  "cp_after": -24,
+  "category": "hung_piece",
+  "motifs": "",
+  "lost": "queen b2",
+  "what": "After Qxb2, White plays Rab1 and wins your queen on b2 for a rook and a pawn next: Rab1 Rdd8 Rxb2."
+ },
+ {
+  "fen": "r1bqk2r/pppp1ppp/2n5/4p3/2B1n3/P1P2N2/1PP2PPP/R1BQK2R w KQkq - 0 1",
+  "move": "f3g5",
+  "best_line": "c4d5 e4d6 e1g1 d8f6 g2g4 e8g8 f1e1 e5e4 f3g5 f8e8",
+  "reply_line": "e4g5 e1g1 e8g8 f2f4 d8e7 d1h5",
+  "cp_before": 5,
+  "cp_after": -684,
+  "category": "hung_piece",
+  "motifs": "hangingPiece",
+  "lost": "knight g5",
+  "what": "After Ng5, Black plays Nxg5 and wins your knight on g5."
+ },
+ {
+  "fen": "rnbqkbnr/p1ppp3/1p3p2/6pp/3P4/5NB1/PPP1PPPP/RN1QKB1R w KQkq - 0 1",
+  "move": "e2e4",
+  "best_line": "h2h3 e7e6 e2e4 c8b7 f1d3 g8h6 b1c3 h6f7 a2a3 h5h4",
+  "reply_line": "h5h4 f1e2 f8g7 f3e5 f6e5 g3e5 g8f6 b1c3 b8c6 f2f4",
+  "cp_before": 162,
+  "cp_after": -238,
+  "category": "hung_piece",
+  "motifs": "",
+  "lost": "knight f3",
+  "what": "After e4, Black plays h4 and wins your knight on f3 for a pawn a few moves later: h4 Be2 Bg7 Ne5 fxe5."
+ },
+ {
+  "fen": "r2q1rk1/5p2/pp3npp/2b5/3Nb3/PB3PQP/1BP5/R3K1R1 w Q - 0 1",
+  "move": "d4c6",
+  "best_line": "f3e4 g8h7 e1c1 f6h5 g3f3 d8f6 f3f6 h5f6 g1e1 a8d8",
+  "reply_line": "d8e8 f3e4 e8e4 e1d2 g8h7 b2f6 e4c6 g1f1 a8e8 f1f3",
+  "cp_before": 665,
+  "cp_after": 263,
+  "category": "positional_other",
+  "motifs": "",
+  "lost": "",
+  "what": "Nc6 makes your position worse. Black's best answer is Qe8."
+ },
+ {
+  "fen": "r6b/pnkb4/8/2P1Np2/1p3P1q/1P6/1P4PQ/R4R1K b - - 0 1",
+  "move": "h4g4",
+  "best_line": "h4h2 h1h2 h8e5 f4e5 a8h8 h2g1 a7a5 f1f3 h8e8 e5e6",
+  "reply_line": "e5g4 h8g7 g4e5 a8h8 f1e1 h8h2 h1h2 g7e5 e1e5 a7a5",
+  "cp_before": 286,
+  "cp_after": -765,
+  "category": "hung_piece",
+  "motifs": "hangingPiece",
+  "lost": "queen g4",
+  "what": "After Qg4, White plays Nxg4 and wins a queen and a rook for a queen."
+ },
+ {
+  "fen": "r1bqk1nr/pppp1pp1/2n4p/2b1p3/2B1P3/1QP2N2/PP1P1PPP/RNB1K2R b KQkq - 0 1",
+  "move": "c6a5",
+  "best_line": "d8f6 b3d1 d7d6 b2b4 c5b6 a2a4 a7a5 b4b5 c6d8 d2d4",
+  "reply_line": "c4f7 e8f8 b3b5 f8f7 f3e5 f7e8 b5c5 d8g5 e1g1 d7d6",
+  "cp_before": 7,
+  "cp_after": -388,
+  "category": "dropped_pawn",
+  "motifs": "",
+  "lost": "pawn f7",
+  "what": "After Na5, White plays Bxf7+ and wins your pawn on f7."
+ },
+ {
+  "fen": "6k1/ppp1q1pp/1bp5/8/2RP3P/1P6/P4B2/3R1K2 b - - 0 1",
+  "move": "g7g5",
+  "best_line": "e7f6 d1e1 h7h6 f1g2 f6g6 f2g3 g6f5 g3e5 f5g4 e5g3",
+  "reply_line": "c4c3 e7d7 c3g3 g5g4 d1e1 b6a5 e1e5 a5d2 f2e3 d2e3",
+  "cp_before": 373,
+  "cp_after": 67,
+  "category": "positional_other",
+  "motifs": "",
+  "lost": "",
+  "what": "g5 makes your position worse. White's best answer is Rc3."
+ },
+ {
+  "fen": "r1bqkb1r/pppp1pp1/2n2n1p/4p3/2B1P3/2N2N2/PPPP1PPP/R1BQ1RK1 b kq - 0 1",
+  "move": "c6a5",
+  "best_line": "f8c5 c3a4 c5e7 d2d4 e5d4 f1e1 d7d6 f3d4 c6d4 d1d4",
+  "reply_line": "f3e5 a5c4 e5c4 f6e4 f1e1 d7d5 d1h5 d8f6 c3e4 d5e4",
+  "cp_before": -16,
+  "cp_after": -167,
+  "category": "positional_other",
+  "motifs": "",
+  "lost": "",
+  "what": "Na5 makes your position worse. White's best answer is Nxe5."
  }
 ]

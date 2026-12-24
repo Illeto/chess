@@ -13,12 +13,13 @@ import chess
 import chess.engine
 import chess.pgn
 
-from . import scoring
+from . import notes, scoring
 from .models import GameSource
 
 # Below this the game was already going badly and another weak move is not an opening habit.
 BADLY_LOST_CP = -300
 CONFIRM_EXTRA_DEPTH = 4  # a borderline loss is checked once more, a little deeper
+MIN_LOSS = 10.0  # win-chance points: the same cut-off as any other mistake worth studying
 MAX_EXAMPLES = 3
 LINE_MOVES = 8
 
@@ -29,11 +30,14 @@ def find_repeats(
     engine: chess.engine.SimpleEngine,
     depth: int = 12,
     min_count: int = 2,
-    min_loss: float = 5.0,
+    min_loss: float = MIN_LOSS,
     max_ply: int = 20,
     should_stop: Optional[Callable[[], bool]] = None,
 ) -> List[dict]:
     """Repeated costly moves in the first ``max_ply`` half-moves, worst habit first.
+
+    A move only counts if it changes how the game stands, for example from about even to
+    worse: after a move that keeps the game level there is no habit to break.
 
     Each distinct position and move is searched once however often it was played. If
     ``should_stop`` ends the search early, what was found so far is returned.
@@ -50,10 +54,10 @@ def find_repeats(
         board = games[0]["board"]
         move = chess.Move.from_uci(uci)
         judged = _judge(board, move, epd, engine, depth, before)
-        if judged is None or judged["win_loss"] < min_loss:
+        if not _is_costly(judged, min_loss):
             continue
         judged = _judge(board, move, epd, engine, depth + CONFIRM_EXTRA_DEPTH, before)
-        if judged is None or judged["win_loss"] < min_loss:
+        if not _is_costly(judged, min_loss):
             continue
         count = len(games)
         found.append(
@@ -161,6 +165,15 @@ def _judge(
         "line_san": board.variation_san(line),
         "line_uci": " ".join(m.uci() for m in line),
     }
+
+
+def _is_costly(judged: Optional[dict], min_loss: float) -> bool:
+    if judged is None or judged["win_loss"] < min_loss:
+        return False
+    before, after = (
+        notes.standing(judged[key]) for key in ("eval_before_cp", "eval_after_cp")
+    )
+    return before != after
 
 
 def _url(source: GameSource) -> str:

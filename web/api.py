@@ -34,6 +34,8 @@ from .jobs import THOROUGHNESS, Job, Runner
 
 MAX_GAMES = 500
 EXAMPLES = 5  # mistakes shown with a weakness
+GRADE_LIMIT = engine_pool.in_time(training.DEFAULT_LIMIT)
+PLAYOUT_LIMIT = engine_pool.in_time(training.PLAYOUT_LIMIT)
 
 
 class ApiError(UserFacingError):
@@ -143,7 +145,7 @@ def player_json(player: dict, lib: Library) -> dict:
         (p for p in lib.players() if p["id"] == player["id"]), player
     )
     out.update(games=row.get("games", 0), due=row.get("due", 0))
-    out["last_analyzed_at"] = row.get("last_analyzed_at")
+    out["last_checked_at"] = row.get("checked_at") or row.get("last_analyzed_at")
     return out
 
 
@@ -261,7 +263,28 @@ def _repeat_json(repeat: dict) -> dict:
 
 def _playout_json(playout: dict) -> dict:
     out = {k: v for k, v in playout.items() if k not in ("eval_cp", "game_date", "user_color")}
-    return {**out, "date": playout["game_date"], "side": playout["user_color"].lower()}
+    return {
+        **out,
+        "date": playout["game_date"],
+        "side": playout["user_color"].lower(),
+        **({"take_back": _take_back(playout["start_fen"], playout)} if "history" in playout else {}),
+    }
+
+
+def _take_back(start_fen: str, state: dict) -> Optional[dict]:
+    """The position before the player's latest move, if they may still go back to it."""
+    if not state["can_take_back"]:
+        return None
+    board = chess.Board(start_fen)
+    history = state["history"][: (len(state["history"]) - 1) // 2 * 2]
+    for uci in history:
+        board.push_uci(uci)
+    return {
+        "fen": board.fen(),
+        "legal": sorted(move.uci() for move in board.legal_moves),
+        "history": history,
+        "moves_played": len(history) // 2,
+    }
 
 
 # ---------- the endpoints ----------
@@ -290,9 +313,14 @@ def make_api(lib: Library, runner: Runner) -> Blueprint:
         job = make()
         return started(job, job.id in before)
 
+    def no_engine() -> ApiError:
+        if engine_pool.ready():
+            return ApiError("The chess engine is not answering. Try again.", "engine_stuck", 503)
+        return ApiError("The chess engine is not installed yet.", "engine_missing", 409)
+
     def need_engine() -> None:
         if not engine_pool.ready() and not runner.list(kind="engine"):
-            raise ApiError("The chess engine is not installed yet.", "engine_missing", 409)
+            raise no_engine()
 
     # ---------- setup ----------
 
@@ -302,9 +330,10 @@ def make_api(lib: Library, runner: Runner) -> Blueprint:
 
     @api.post("/engine/install")
     def install_engine():
-        if engine_pool.ready():
+        again = _flag(_body().get("again"))
+        if engine_pool.ready() and not again:
             raise ApiError("The chess engine is installed already.", "engine_ready", 409)
-        return start(runner.install_engine)
+        return start(lambda: runner.install_engine(again))
 
     @api.post("/puzzles/download")
     def download_puzzles():
@@ -353,12 +382,26 @@ def make_api(lib: Library, runner: Runner) -> Blueprint:
         pgn = _uploaded_pgn()
         if site == "pgn" and pgn is None:
             raise ApiError("Choose a PGN file with your games.", "pgn_missing")
-        need_engine()
         known = lib.find_player(site, username)
-        return start(
-            lambda: runner.analyse(
-                site, username, pgn=pgn, player_id=known["id"] if known else None, **options
-            )
+        engine_job = None
+        if not engine_pool.ready():
+            if not _flag(data.get("install_engine")):
+                need_engine()
+            if not known:
+                sources.check_player(site, username, pgn)
+            engine_job = runner.install_engine()
+        before = {job.id for job in runner.list()}
+        job = runner.analyse(
+            site, username, pgn=pgn, player_id=known["id"] if known else None, **options
+        )
+        was_running = job.id in before
+        return send(
+            {
+                "job": job.public(),
+                "already_running": was_running,
+                "engine_job": engine_job.public() if engine_job else None,
+            },
+            200 if was_running else 202,
         )
 
     @api.get("/players/<int:pid>")
@@ -439,7 +482,9 @@ def make_api(lib: Library, runner: Runner) -> Blueprint:
 
     @api.get("/players/<int:pid>/cards/<int:cid>")
     def card(pid: int, cid: int):
-        owned(pid, lib.card(cid), "position")
+        row = owned(pid, lib.card(cid), "position")
+        if _flag(request.args.get("preview")):
+            return send(_pick(row, "id", "fen", "side"))
         again = _flag(request.args.get("again"))
         return send(training.position(lib, cid, step_of(request.args), again=again))
 
@@ -468,6 +513,7 @@ def make_api(lib: Library, runner: Runner) -> Blueprint:
                     hinted=_flag(data.get("hinted")),
                     first_try=_flag(data.get("first_try", True)),
                     engine=engine,
+                    limit=GRADE_LIMIT,
                 )
             )
         )
@@ -625,7 +671,7 @@ def make_api(lib: Library, runner: Runner) -> Blueprint:
 
     @api.post("/players/<int:pid>/playouts/<int:oid>/move")
     def playout_move(pid: int, oid: int):
-        owned(pid, lib.playout(oid), "position")
+        row = owned(pid, lib.playout(oid), "position")
         data = _body()
         history = data.get("history") or []
         if not isinstance(history, list):
@@ -633,10 +679,13 @@ def make_api(lib: Library, runner: Runner) -> Blueprint:
 
         def play(engine):
             if engine is None:
-                raise ApiError("The chess engine is not installed yet.", "engine_missing", 409)
-            return training.playout_move(lib, oid, str(data.get("move") or ""), history, engine)
+                raise no_engine()
+            return training.playout_move(
+                lib, oid, str(data.get("move") or ""), history, engine, PLAYOUT_LIMIT
+            )
 
-        return send(engine_pool.opponent.run(play))
+        state = engine_pool.opponent.run(play)
+        return send({**state, "take_back": _take_back(row["fen"], state)})
 
     @api.route("/", defaults={"path": ""})
     @api.route("/<path:path>")

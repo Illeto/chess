@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -8,7 +9,7 @@ from unittest import mock
 import chess
 import chess.pgn
 
-from blab import library
+from blab import library, training
 from blab.errors import UserFacingError
 from blab.library import Library
 from blab.models import GameAnalysis, GameSource, MoveFinding
@@ -189,6 +190,20 @@ class PlayerTests(LibraryCase):
         with self.lib.read() as con:
             for table in ("games", "findings", "cards", "repeats", "playouts"):
                 self.assertEqual(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
+
+    def test_ids_of_removed_things_are_not_used_again(self) -> None:
+        def everything() -> tuple:
+            player = self.lib.ensure_player("pgn", "someone")["id"]
+            self.lib.save_game(player, make_analysis(findings=[make_finding()]))
+            return player, self.lib.cards(player)[0]["id"], self.lib.findings(player)[0]["id"]
+
+        first = everything()
+        self.lib.remove_player(first[0])
+        with self.assertRaises(sqlite3.IntegrityError):  # an analysis that was still running
+            self.lib.save_game(first[0], make_analysis("late"))
+        for old, new in zip(first, everything()):
+            self.assertGreater(new, old)
 
 
 class SaveGameTests(LibraryCase):
@@ -381,6 +396,20 @@ class NumbersTests(LibraryCase):
         for key, day in (("b", "2026.02.01"), ("a", "2026.01.01"), ("c", "????.??.??")):
             self.lib.save_game(self.player, make_analysis(key, played_at=0, game_date=day))
         self.assertEqual([g["game_key"] for g in self.lib.games(self.player)], ["b", "a", "c"])
+
+    def test_practice_numbers_count_first_tries_of_shown_positions(self) -> None:
+        self.lib.save_game(self.player, make_analysis("a", [make_finding()]))
+        card = self.lib.cards(self.player)[0]["id"]
+        puzzle = {"puzzle_id": "x", "fen": QUEEN_FEN, "solution_uci": "e3d5", "rating": 800}
+        self.lib.add_lichess_card(self.player, puzzle, "missed_free_capture")
+        training.reveal(self.lib, card)
+        training.position(self.lib, card, again=True)
+        self.assertTrue(training.answer(self.lib, card, "h5f7")["clean"])  # the second look
+        stats = self.lib.stats(self.player)
+        self.assertEqual(len(self.lib.attempts(self.player)), 2)
+        self.assertEqual((stats["attempts"], stats["attempts_correct"]), (1, 0))
+        self.assertEqual((stats["attempts_today"], stats["correct_today"]), (1, 0))
+        self.assertEqual(stats["cards"]["total"], 1)  # the Lichess puzzle was never shown
 
     def test_stats(self) -> None:
         empty = self.lib.stats(self.player)

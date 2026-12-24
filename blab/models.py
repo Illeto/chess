@@ -47,7 +47,7 @@ class AnalysisSettings:
     blunder: float = 15.0
     puzzle_min_loss: float = 10.0
     puzzle_min_eval_cp: int = -50
-    max_pv_moves: int = 8
+    max_pv_moves: int = 10  # half-moves kept of each line, enough to see an exchange end
 
 
 @dataclass

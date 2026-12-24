@@ -63,11 +63,13 @@ CAP_PER_BAND = 1200  # puzzles kept per theme and band; the file ends up around 
 # How far from the asked rating to look, step by step, until there are enough puzzles.
 _RATING_WINDOWS = (100, 200, 300, 500, 800, 1200, 4000)
 
-# Cause category -> Lichess themes that train the same thing.
+# Cause category -> Lichess themes that train the same thing. A puzzle always asks for a
+# good move, so for a mistake like leaving a piece hanging it trains the matching skill:
+# defending (defensiveMove) and seeing what is loose. Forced mates only train the mate groups.
 CATEGORY_THEMES: Dict[str, List[str]] = {
     "walked_into_mate": ["defensiveMove", "backRankMate", "smotheredMate", "hookMate"],
     "missed_mate": ["mateIn1", "mateIn2", "mateIn3"],
-    "hung_piece": ["hangingPiece", "trappedPiece"],
+    "hung_piece": ["defensiveMove", "hangingPiece", "trappedPiece"],
     "allowed_fork": ["fork"],
     "allowed_pin_skewer": ["pin", "skewer"],
     "allowed_discovered": ["discoveredAttack", "doubleCheck"],
@@ -80,6 +82,29 @@ CATEGORY_THEMES: Dict[str, List[str]] = {
     "positional_other": ["quietMove", "defensiveMove"],
 }
 KEEP_THEMES = {theme for themes in CATEGORY_THEMES.values() for theme in themes}
+MATE_THEMES = {"mateIn1", "mateIn2", "mateIn3", "backRankMate", "smotheredMate", "hookMate"}
+
+
+class Skill(NamedTuple):
+    category: str  # the group whose advice fits
+    label: str
+    hint: str
+
+
+# What a puzzle asks for, from its own themes; the first match wins.
+_SKILLS: List[Tuple[AbstractSet[str], Skill]] = [
+    (MATE_THEMES, Skill("missed_mate", "Checkmate", "There is a forced checkmate.")),
+    ({"hangingPiece"}, Skill("missed_free_capture", "Free piece", "Something is not well protected.")),
+    ({"fork"}, Skill("missed_tactic", "Fork", "Look for a fork.")),
+    ({"skewer"}, Skill("missed_tactic", "Skewer", "Look for a skewer.")),
+    ({"pin"}, Skill("missed_tactic", "Pin", "Look for a pin.")),
+    ({"discoveredAttack", "doubleCheck"},
+     Skill("missed_tactic", "Discovered attack", "Look for a discovered attack.")),
+    ({"trappedPiece"}, Skill("missed_tactic", "Trapped piece", "One of their pieces is short of squares.")),
+    ({"advancedPawn"}, Skill("missed_tactic", "Advanced pawn", "A pawn far up the board matters here.")),
+    ({"defensiveMove"}, Skill("hung_piece", "Defending", "This one is about defending.")),
+]
+_OTHER_SKILL = Skill("missed_tactic", "Best move", "")
 _PHASES = {"opening", "middlegame", "endgame"}
 
 ProgressFn = Callable[[int, int], None]
@@ -170,6 +195,7 @@ def query(
 
     With a ``rating``, puzzles within 100 points come first, then 200, and so on.
     ``exclude`` holds puzzle ids already seen. The same ``seed`` gives the same puzzles.
+    Checkmate puzzles are only picked when ``themes`` names a kind of checkmate.
     """
     wanted = list(dict.fromkeys(theme for theme in themes if theme))
     if not wanted or limit <= 0:
@@ -177,6 +203,7 @@ def query(
     path = _active_path(db_path)
     if path is None:
         return []
+    mates_wanted = not MATE_THEMES.isdisjoint(wanted)
     rng = random.Random(seed)
     taken = set(exclude)
     found: List[Dict[str, object]] = []
@@ -188,12 +215,20 @@ def query(
                     if row["puzzle_id"] in taken:
                         continue
                     taken.add(row["puzzle_id"])
+                    if not mates_wanted and not MATE_THEMES.isdisjoint(row["themes"].split()):
+                        continue
                     found.append(_row_to_dict(row))
                     if len(found) >= limit:
                         return found
     except sqlite3.Error as exc:
         raise _damaged(path) from exc
     return found
+
+
+def skill(themes: str) -> Skill:
+    """What a puzzle with these themes asks the player to do, for hints and advice."""
+    names = set(themes.split())
+    return next((found for wanted, found in _SKILLS if wanted & names), _OTHER_SKILL)
 
 
 def get(puzzle_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, object]]:

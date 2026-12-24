@@ -1,5 +1,7 @@
 // Judgements in words, so that every page says the same thing about the same numbers.
 
+import { count } from "./ui.js";
+
 /** A share (0 to 1) of everything the mistakes cost. */
 export function costWords(share) {
   if (share >= 0.65) return "most";
@@ -34,3 +36,19 @@ export function comparison(trend) {
     text: numbers,
   };
 }
+
+/** A repeated opening mistake: how often, and what one of them costs. */
+export function repeatWords({ moves_san: moves, move_san: move, count: times, times_reached: reached, win_loss: loss }) {
+  const start = moves ? `After ${moves}` : "On the first move";
+  const cost =
+    loss < 10
+      ? "It makes your game a little harder."
+      : loss < 20
+        ? "It makes your game clearly harder."
+        : "It gives away a big part of your winning chances.";
+  return `${start} you played ${move} in ${times} of ${count(reached, "recent game")}. ${cost}`;
+}
+
+/** The won game to bring home next: one that was begun, else the newest not won back yet. */
+export const nextPlayout = (playouts) =>
+  playouts.find((p) => p.status === "playing") || playouts.find((p) => !p.wins);

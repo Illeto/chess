@@ -1,6 +1,6 @@
 // Following work that runs in the background on the server.
 
-import { get } from "./api.js";
+import { get, post } from "./api.js";
 import { count } from "./ui.js";
 
 const EVERY_MS = 700;
@@ -26,6 +26,19 @@ export async function follow(job, onChange) {
       await wait(EVERY_MS);
     }
   }
+}
+
+/** Makes ``button`` stop the job. Once is enough, so it stays off afterwards. */
+export function stops(button, job) {
+  button.disabled = job.cancelling;
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await post(`/api/jobs/${job.id}/cancel`);
+    } catch {
+      button.disabled = false;
+    }
+  };
 }
 
 /** What a job is doing, in words. */
@@ -61,7 +74,12 @@ export function showProgress(bar, job) {
 
 /** What came out of an analysis that has just finished. */
 export function describeResult(result) {
-  if (!result.new_games) return "No new games since last time.";
+  const failed = failedWords(result);
+  if (!result.new_games) return failed || "No new games since last time.";
   const found = count(result.big_moments, "big mistake");
-  return `${count(result.new_games, "new game")} added, with ${found} to learn from.`;
+  return `${count(result.new_games, "new game")} added, with ${found} to learn from. ${failed}`.trim();
 }
+
+/** Games the engine could not get through, or "". */
+export const failedWords = ({ failed_games: failed }) =>
+  failed ? `${count(failed, "game")} could not be checked.` : "";

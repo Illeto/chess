@@ -27,10 +27,12 @@ from blab.models import (
     AnalysisSettings,
     GameAnalysis,
     GameSource,
+    MATE_THRESHOLD,
     MoveFinding,
 )
 from blab.scoring import (
     has_short_mate,
+    mate_look,
     pv_moves,
     score_for_color,
     severity,
@@ -252,6 +254,11 @@ def _verify(
         return None
     before_cp, before_text = score_for_color(info, user)
     after_cp, after_text, reply_line = _look_after(board, move, engine, careful, token)
+    deeper = mate_look(before_cp, after_cp, careful)
+    if deeper:
+        found = _look_after(board, move, engine, deeper, token)
+        if found[0] >= MATE_THRESHOLD:
+            after_cp, after_text, reply_line = found
     loss = win_loss(before_cp, after_cp)
     kind = severity(before_cp, after_cp, settings) or ""
 

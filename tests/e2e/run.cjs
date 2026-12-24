@@ -133,6 +133,60 @@ async function setUp(page, home) {
   return Number(page.url().match(/\/p\/(\d+)\//)[1]);
 }
 
+/** Next while the line of the last position plays by itself: the new board must stay as it is. */
+async function nextDuringTheLine(page, player) {
+  const best = new Map();
+  const api = (address) => fetch(`${base}/api/players/${player}/${address}`).then((r) => r.json());
+  for (const game of (await api("games")).games) {
+    for (const found of (await api(`games/${game.id}?answers=1`)).findings) best.set(found.card_id, found.best.uci);
+  }
+  let card = null;
+  page.on("response", async (response) => {
+    if (response.request().method() === "GET" && /\/cards\/\d+(\?|$)/.test(response.url())) {
+      card = await response.json().catch(() => null);
+    }
+  });
+  await page.goto(`${base}/p/${player}/practice`);
+  await page.waitForSelector(".turn");
+  const first = card.id;
+  await movePiece(page, best.get(first));
+  await page.waitForSelector(".outcome.good");
+  if (card.moves_asked > 1) {
+    await page.waitForSelector(".turn");
+    await button(page, "Show answer").click();
+  }
+  await page.waitForSelector(".line");
+  await page.waitForTimeout(2500);
+  await button(page, "Next").click();
+  await page.waitForSelector(".turn");
+  await page.waitForTimeout(3000);
+  assert.notEqual(card.id, first, "another position is shown");
+  const shown = await page.evaluate(() =>
+    Object.fromEntries([...document.querySelectorAll("#board [data-square][data-piece]")].map((node) => [node.dataset.square, node.dataset.piece])));
+  assert.deepEqual(shown, pieces(card.fen), "the board shows the position in the panel");
+  await movePiece(page, card.legal[0]);
+  await page.waitForSelector(".outcome, .line");
+}
+
+async function movePiece(page, move) {
+  await click(page, move.slice(0, 2));
+  await page.waitForSelector(".mark-dot, .mark-take");
+  await click(page, move.slice(2, 4));
+}
+
+/** The pieces of a position as {e1: "wk", ...}. */
+function pieces(fen) {
+  const found = {};
+  for (const [row, text] of fen.split(" ")[0].split("/").entries()) {
+    let column = 0;
+    for (const letter of text) {
+      if (/\d/.test(letter)) column += Number(letter);
+      else found["abcdefgh"[column++] + (8 - row)] = (letter < "a" ? "w" : "b") + letter.toLowerCase();
+    }
+  }
+  return found;
+}
+
 /** Answers with the first legal move, tries again if that was wrong, then asks for the answer. */
 async function practise(page, player) {
   let card = null;
@@ -152,10 +206,7 @@ async function practise(page, player) {
     if (await button(page, "Next").count()) {
       await button(page, "Next").click();
     } else if (!wrong) {
-      const [from, to] = [card.legal[0].slice(0, 2), card.legal[0].slice(2, 4)];
-      await click(page, from);
-      await page.waitForSelector(".mark-dot, .mark-take");
-      await click(page, to);
+      await movePiece(page, card.legal[0]);
       await page.waitForSelector(".outcome, .line");
       if (await button(page, "Try again").count()) {
         wrong = true;
@@ -205,6 +256,9 @@ async function promote(page, player) {
   await click(page, "a7");
   await click(page, "a8");
   await page.waitForSelector(".promotion-dialog-button");
+  const menu = await page.locator('.promotion-dialog-button[data-piece="wq"]').boundingBox();
+  const goal = await page.locator('#board rect[data-square="a8"]').boundingBox();
+  assert.ok(Math.abs(menu.x - goal.x) < 2 && Math.abs(menu.y - goal.y) < 2, "the menu is on the square");
   await look(page, "promotion");
   await page.locator('.promotion-dialog-button[data-piece="wn"]').click();
   await page.getByText("Only a test.").waitFor();
@@ -251,6 +305,12 @@ async function playOut(page, player) {
   await page.fill("#typed", playout.legal[0]);
   await page.keyboard.press("Enter");
   await page.waitForSelector("text=/played|Checkmate|draw/i");
+  if (await button(page, "Take back").count()) {
+    await page.reload();
+    await button(page, "Take back").click();
+    await page.waitForFunction(() => ![...document.querySelectorAll("#actions button")].some((b) => b.textContent === "Take back"));
+    await page.waitForSelector("h2:text-is('Your move')");
+  }
   await look(page, "playout");
 }
 
@@ -263,6 +323,67 @@ async function otherPages(page, player) {
   await page.goto(`${base}/p/${player}/weaknesses`);
   await page.getByText("See the moments").first().click();
   await page.waitForSelector(".moments a");
+}
+
+/** Repeated openings, lost wins and a failed check: with made-up answers from the server. */
+async function madeUp(page, player) {
+  const repeat = {
+    fen: "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", side: "white", move_number: 2,
+    moves_san: "1. e4 e5", move_uci: "d1h5", move_san: "Qh5", count: 3, times_reached: 4, win_loss: 5.3, examples: [],
+  };
+  const repeats = [{ ...repeat, id: 1, rank: 1, card_id: 1 }, { ...repeat, id: 2, rank: 2, card_id: null }];
+  await page.route(/\/repeats$/, (route) => route.fulfill({ json: { repeats } }));
+  await page.route(/\/repeats\/2$/, (route) =>
+    route.fulfill({ json: { repeat: { ...repeats[1], best: { san: "Nf3", uci: "g1f3" }, best_line: [] } } }));
+  await page.goto(`${base}/p/${player}/today`);
+  await page.getByText("in 3 of 4 recent games. It makes your game a little harder.").waitFor();
+  await look(page, "today-repeats");
+  await page.getByText("See all 2").click();
+  await page.waitForSelector("#repeats .repeat");
+  assert.equal(await page.locator("#repeats .repeat").count(), 2);
+  await button(page, "Show a better move").click();
+  await page.getByText("Nf3 is better: knight to f3.").waitFor();
+  await look(page, "weaknesses-repeats");
+
+  await page.route(/\/progress$/, async (route) => {
+    if (route.request().resourceType() === "document") return route.continue();
+    const json = await (await route.fetch()).json();
+    json.stats.winning_positions = { games: 6, won: 5, let_slip: 1, rate: 0.83 };
+    return route.fulfill({ json });
+  });
+  await page.goto(`${base}/p/${player}/progress`);
+  await look(page, "progress-lost-win");
+  await page.getByRole("link", { name: /^Play the one against/ }).click();
+  await page.waitForURL(/\/playouts\/\d+$/);
+
+  // The sample player comes from a file, so the page has to be told that there is a site to ask.
+  let ended = false;
+  const job = () => ({
+    id: "x", kind: "analysis", player_id: player, seconds_left: null, done: 0, total: 0, phase: "fetching",
+    ...(ended ? { status: "failed", error: "Could not reach Chess.com." } : { status: "running", cancelling: false, error: null }),
+  });
+  await page.route(/\/today$/, async (route) => {
+    if (route.request().resourceType() !== "document") return route.continue();
+    const response = await route.fetch();
+    return route.fulfill({ response, body: (await response.text()).replace('data-can-update="0"', 'data-can-update="1"') });
+  });
+  await page.route(/\/update$/, (route) => route.fulfill({ status: 202, json: { job: job(), already_running: false } }));
+  await page.route(/\/api\/jobs\/x(\/cancel)?$/, (route) => route.fulfill({ json: { job: job() } }));
+  await page.goto(`${base}/p/${player}/today`);
+  await button(page, "Check for new games").click();
+  await page.getByText("Fetching your games.").waitFor();
+  assert.equal(await page.locator("#last-checked").isVisible(), false);
+  await button(page, "Stop").click();
+  await page.waitForTimeout(800);
+  assert.equal(await button(page, "Stop").isDisabled(), true, "stopping once is enough");
+  ended = true;
+  const notice = page.getByText("Could not reach Chess.com.");
+  await notice.waitFor();
+  await page.getByText(/^Games last checked/).waitFor();
+  const [above, below] = [await button(page, "Check for new games").boundingBox(), await notice.boundingBox()];
+  assert.ok(below.y > above.y && below.y - above.y < 150, "the result is next to the button");
+  await look(page, "today-check-failed");
+  await page.unrouteAll();
 }
 
 async function removePlayer(page) {
@@ -292,12 +413,15 @@ async function main() {
       return result;
     };
     const player = await step("setup with a PGN file", () => setUp(desktop, home));
+    const animated = await openPage(browser, "desktop", { reducedMotion: "no-preference" });
+    await step("next while the line plays", () => nextDuringTheLine(animated, player));
     await step("practice", () => practise(desktop, player));
     await step("promotion and keyboard", () => promote(desktop, player));
     for (const [name, page] of [["desktop", desktop], ["phone", phone]]) {
       await step(`games, ${name}`, () => games(page, player));
       await step(`playing it out, ${name}`, () => playOut(page, player));
       await step(`the other pages, ${name}`, () => otherPages(page, player));
+      await step(`repeats, lost wins and a failed check, ${name}`, () => madeUp(page, player));
     }
     await step("removing the player", () => removePlayer(desktop));
     // A refused request is reported by the browser itself; the promotion step provokes two.

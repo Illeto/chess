@@ -13,13 +13,13 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 try:
     import chess
-    import chess.engine
 
     from blab import __version__, analysis, engine_install, paths, pipeline
     from blab import puzzledb, scoring, sources, training
     from blab.errors import UserFacingError
     from blab.library import Library
     from blab.models import AnalysisSettings
+    from web.engine_pool import SharedEngine, in_time
 except ModuleNotFoundError as exc:
     if exc.name != "chess":
         raise
@@ -31,7 +31,7 @@ except ModuleNotFoundError as exc:
 
 DEFAULT_PORT = 8000
 PORTS_TO_TRY = 20
-GRADE_LIMIT = training.DEFAULT_LIMIT
+GRADE_LIMIT = in_time(training.DEFAULT_LIMIT)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -266,12 +266,12 @@ def solve_command(args: argparse.Namespace) -> None:
             solved, tried = _solve_today(args, engine)
     finally:
         if engine:
-            analysis.quit_engine(engine)
+            engine.close()
     if tried:
         print(f"{solved} of {tried} right on the first try.")
 
 
-def _open_grader(args: argparse.Namespace) -> Optional[chess.engine.SimpleEngine]:
+def _open_grader(args: argparse.Namespace) -> Optional[SharedEngine]:
     if args.no_engine:
         return None
     try:
@@ -281,7 +281,15 @@ def _open_grader(args: argparse.Namespace) -> Optional[chess.engine.SimpleEngine
             raise
         print("No chess engine found, so only the saved best move counts as right.\n", file=sys.stderr)
         return None
-    return analysis.open_engine(AnalysisSettings(username="", engine_path=path))
+    engine = SharedEngine(path=path)
+    if not engine.run(lambda started: started):
+        raise UserFacingError(f"The engine could not be started: {path}")
+    return engine
+
+
+def _with_engine(engine: Optional[SharedEngine], judge: Callable):
+    """``judge(engine)``; without an engine, or when it crashes, only the saved move is right."""
+    return engine.run(judge) if engine else judge(None)
 
 
 def _find_player(lib: Library, name: Optional[str]) -> dict:
@@ -361,7 +369,9 @@ def _solve_card(lib: Library, card: dict, left: int, engine) -> Optional[bool]:
             if text == "show":
                 _print_answer(training.reveal(lib, card["id"]))
                 return False
-            result = training.answer(lib, card["id"], text, step, engine=engine, limit=GRADE_LIMIT)
+            result = _with_engine(engine, lambda started: training.answer(
+                lib, card["id"], text, step, engine=started, limit=GRADE_LIMIT
+            ))
         except UserFacingError as exc:
             print(f"  {exc}")
             continue
@@ -468,7 +478,9 @@ def _solve_row(board: chess.Board, best: chess.Move, engine) -> Optional[bool]:
         except UserFacingError as exc:
             print(f"  {exc}")
             continue
-        grade = scoring.grade_move(board, move, best.uci(), engine, GRADE_LIMIT)
+        grade = _with_engine(
+            engine, lambda started: scoring.grade_move(board, move, best.uci(), started, GRADE_LIMIT)
+        )
         print(f"  {board.san(move)}: {grade.verdict}")
         if grade.correct:
             return clean

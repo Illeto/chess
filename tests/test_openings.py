@@ -59,7 +59,7 @@ class FindRepeatsTests(unittest.TestCase):
         self.assertEqual((repeat["move_san"], repeat["best_san"]), ("Qxe5+", "Bc4"))
         self.assertEqual((repeat["count"], repeat["times_reached"]), (2, 3))
         self.assertEqual(repeat["side"], "white")
-        self.assertGreaterEqual(repeat["win_loss"], 5)
+        self.assertGreaterEqual(repeat["win_loss"], 10)
         self.assertEqual(
             [e["url"] for e in repeat["examples"]], ["https://example.com/2", "https://example.com/1"]
         )
@@ -75,6 +75,19 @@ class FindRepeatsTests(unittest.TestCase):
     def test_already_lost_position_is_skipped(self) -> None:
         engine = FakeEngine(offset=-700)
         self.assertEqual(openings.find_repeats(self.games(), "sample_player", engine), [])
+
+    def test_a_move_that_keeps_the_game_level_is_no_habit_to_break(self) -> None:
+        def judged(before, after):
+            return {
+                "win_loss": openings.scoring.win_loss(before, after),
+                "eval_before_cp": before, "eval_after_cp": after,
+            }
+
+        costly = lambda *cps: openings._is_costly(judged(*cps), openings.MIN_LOSS)  # noqa: E731
+        self.assertFalse(costly(98, 14))  # 7.5 points, but the game is still even
+        self.assertFalse(costly(800, 500))  # still clearly winning
+        self.assertTrue(costly(20, -150))
+        self.assertFalse(openings._is_costly(None, 10))
 
     def test_stop(self) -> None:
         engine = FakeEngine()

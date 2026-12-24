@@ -77,6 +77,26 @@ PLAYER = "https://api.chess.com/pub/player/hero"
 MONTH = PLAYER + "/games/2026/{:02d}"
 
 
+class CheckPlayerTests(unittest.TestCase):
+    def test_a_name_is_checked_with_one_small_request(self) -> None:
+        web = FakeWeb({PLAYER: {"username": "hero"}, PLAYER + "x": {"status": "closed"}})
+        with mock.patch.object(sources, "urlopen", web):
+            sources.check_player("chesscom", "Hero")
+            self.assertEqual(web.urls, [PLAYER])
+            with self.assertRaisesRegex(UserFacingError, "no Chess.com player called 'typo'"):
+                sources.check_player("chesscom", "typo")
+            with self.assertRaisesRegex(UserFacingError, "closed"):
+                sources.check_player("chesscom", "herox")
+            with self.assertRaisesRegex(UserFacingError, "no Lichess player"):
+                sources.check_player("lichess", "typo")
+
+    def test_a_name_in_a_file(self) -> None:
+        text = pgn() + pgn(white="Third")
+        sources.check_player("pgn", "hero", text)
+        with self.assertRaisesRegex(UserFacingError, "No games by 'typo'.*by: Rival, Hero, Third"):
+            sources.check_player("pgn", "typo", text)
+
+
 class ChesscomTests(unittest.TestCase):
     def fetch(self, answers, *args, **kwargs):
         self.web = FakeWeb(answers)

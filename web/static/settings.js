@@ -1,7 +1,7 @@
 // Settings: players, the engine, more puzzles, and games from version 1.
 
 import { get, post, remove } from "./api.js";
-import { describeJob, describeResult, follow, isActive, showProgress } from "./jobs.js";
+import { describeJob, describeResult, follow, isActive, showProgress, stops } from "./jobs.js";
 import { $, ago, busy, count, day, el, load, show } from "./ui.js";
 
 const problem = (error) => el("p", { class: "notice bad", role: "alert", text: error.message });
@@ -11,7 +11,7 @@ async function run(box, job, title) {
   const text = el("p");
   const bar = el("progress", { "aria-label": title });
   const stop = el("button", { type: "button", class: "button small", text: "Stop" });
-  stop.addEventListener("click", () => busy(stop, () => post(`/api/jobs/${job.id}/cancel`)).catch(() => {}));
+  stops(stop, job);
   box.replaceChildren(el("div", { class: "working" }, text, bar, stop));
   try {
     const ended = await follow(job, (now) => {
@@ -27,12 +27,12 @@ async function run(box, job, title) {
 }
 
 /** A button that starts a job and shows it in its own place. */
-function starter(box, text, path, title, after) {
+function starter(box, text, path, title, after, body) {
   const button = el("button", { type: "button", class: "button", text });
   button.addEventListener("click", () =>
     busy(button, async () => {
       try {
-        const { job } = await post(path);
+        const { job } = await post(path, body);
         if (await run(box, job, title)) after();
       } catch (error) {
         button.after(problem(error));
@@ -68,7 +68,7 @@ function players(list) {
       el("li", null,
         el("div", null,
           el("a", { href: `/p/${player.id}/today`, text: player.display }),
-          el("small", { text: `${player.site_name}, ${count(player.games, "game")}, last checked ${ago(player.last_analyzed_at)}` })),
+          el("small", { text: `${player.site_name}, ${count(player.games, "game")}, last checked ${ago(player.last_checked_at)}` })),
         el("button", { type: "button", class: "button small", "aria-label": `Remove ${player.display}`, text: "Remove", onclick: () => confirmRemoval(player) }))),
   );
   if (!list.length) $("#players").replaceChildren(el("li", { class: "empty", text: "No players yet." }));
@@ -80,7 +80,11 @@ function engine(status) {
   const box = $("#engine");
   const job = status.jobs.find((one) => one.kind === "engine");
   if (job) run(box, job, "Engine download").then((ended) => ended && start());
-  else if (status.engine.ready) box.replaceChildren(el("p", { class: "ok", text: "Installed and ready." }));
+  else if (status.engine.ready) {
+    box.replaceChildren(
+      el("p", { class: "ok", text: "Installed and ready." }),
+      starter(box, "Install it again", "/api/engine/install", "Engine download", start, { again: true }));
+  }
   else box.replaceChildren(starter(box, "Install Stockfish (about 80 MB)", "/api/engine/install", "Engine download", start));
 }
 

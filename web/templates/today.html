@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Today | Blunder Lab{% endblock %}
 {% block main %}
-<div id="update-notice" role="status"></div>
 <section class="hero" id="practice"></section>
 <div class="notes" id="notes"></div>
 <section class="refresh" aria-label="New games">
@@ -12,7 +11,8 @@
     <p id="check-text"></p>
     <button class="button small" type="button" id="check-stop">Stop</button>
   </div>
+  <div id="update-notice" role="status"></div>
 </section>
 {% endblock %}
-{% block body_data %} data-can-update="{{ 1 if player.can_update else 0 }}" data-checked="{{ player.last_analyzed_at or '' }}" data-site="{{ player.site_name }}"{% endblock %}
+{% block body_data %} data-can-update="{{ 1 if player.can_update else 0 }}" data-checked="{{ player.last_checked_at or '' }}"{% endblock %}
 {% block scripts %}<script type="module" src="{{ url_for('static', filename='today.js') }}"></script>{% endblock %}

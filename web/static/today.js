@@ -1,12 +1,12 @@
 // Home: what to practise now, and the few things about recent games that are worth knowing.
 
-import { get, ofPlayer, page, post } from "./api.js";
+import { get, ofPlayer, page, playerId, post } from "./api.js";
 import { thumbnail } from "./board.js";
-import { describeJob, describeResult, follow, showProgress } from "./jobs.js";
+import { describeJob, describeResult, follow, showProgress, stops } from "./jobs.js";
 import { $, ago, busy, count, day, el, load, show, squares } from "./ui.js";
-import { comparison, costWords } from "./words.js";
+import { comparison, costWords, nextPlayout, repeatWords } from "./words.js";
 
-const { canUpdate, checked, site } = document.body.dataset;
+const { canUpdate, checked } = document.body.dataset;
 
 // ---------- practice ----------
 
@@ -62,10 +62,10 @@ async function practice() {
       el("a", { class: "button primary big", href: page("practice"), text: done ? "Carry on" : `Practise ${count(remaining, "position")}` }),
     ),
   );
-  const first = await get(ofPlayer(`cards/${cards[0].id}${cards[0].state === "again" ? "?again=1" : ""}`));
+  const first = await get(ofPlayer(`cards/${cards[0].id}?preview=1`));
   hero.append(
     el("a", { class: "hero-board", href: page("practice"), tabindex: "-1", "aria-hidden": "true" },
-      thumbnail(first.fen, first.side, first.context.last_move)),
+      thumbnail(first.fen, first.side)),
   );
 }
 
@@ -87,7 +87,7 @@ async function notes() {
   const found = [
     weakness(weaknesses[0], games),
     repeated(repeats[0], repeats.length),
-    slipped(playouts.find((p) => p.status === "playing") || playouts.find((p) => !p.wins)),
+    slipped(nextPlayout(playouts)),
     change(trend),
   ].filter(Boolean);
   $("#notes").replaceChildren(...found);
@@ -109,14 +109,13 @@ function weakness(top, games) {
 
 function repeated(repeat, total) {
   if (!repeat) return null;
-  const more = total > 1 ? ` There ${total === 2 ? "is 1 more like it" : `are ${total - 1} more like it`} in your games.` : "";
-  const link = repeat.card_id
-    ? el("a", { class: "button", href: page(`practice?card=${repeat.card_id}`), text: "Find a better move" })
-    : null;
+  const links = el("div", { class: "actions" },
+    repeat.card_id && el("a", { class: "button", href: page(`practice?card=${repeat.card_id}`), text: "Find a better move" }),
+    total > 1 && el("a", { href: page("weaknesses#repeats"), text: `See all ${total}` }));
   return note(
     "An opening mistake you repeat",
-    `After ${repeat.moves_san} you played ${repeat.move_san} in ${repeat.count} of ${count(repeat.times_reached, "game")}. It costs you every time.${more}`,
-    link,
+    repeatWords(repeat),
+    links,
     thumbnail(repeat.fen, repeat.side),
   );
 }
@@ -140,11 +139,14 @@ function change(trend) {
 
 // ---------- new games ----------
 
-const lastChecked = Number(checked);
-$("#last-checked").textContent =
-  canUpdate === "1"
-    ? `Games last checked ${ago(lastChecked)}.`
-    : "These games came from a file. Add a newer file to get more.";
+function lastChecked(when) {
+  $("#last-checked").textContent =
+    canUpdate === "1"
+      ? `Games last checked ${ago(when)}.`
+      : "These games came from a file. Add a newer file to get more.";
+}
+
+lastChecked(Number(checked));
 const check = $("#check");
 if (canUpdate !== "1") {
   check.replaceWith(el("a", { class: "button", href: "/setup", text: "Add a file" }));
@@ -152,9 +154,9 @@ if (canUpdate !== "1") {
 
 async function watch(job) {
   show(check, false);
+  show($("#last-checked"), false);
   show($("#check-progress"), true);
-  $("#check-stop").onclick = () =>
-    busy($("#check-stop"), () => post(`/api/jobs/${job.id}/cancel`)).catch(() => {});
+  stops($("#check-stop"), job);
   try {
     const ended = await follow(job, (now) => {
       $("#check-text").textContent = describeJob(now);
@@ -163,27 +165,26 @@ async function watch(job) {
     if (ended.status === "failed") throw new Error(ended.error);
     const text = ended.status === "cancelled" ? "Stopped. Finished games are saved." : describeResult(ended.result);
     $("#update-notice").replaceChildren(el("p", { class: "notice good", text }));
-    $("#last-checked").textContent = "Games last checked just now.";
     start();
   } catch (error) {
     $("#update-notice").replaceChildren(el("p", { class: "notice bad", text: error.message }));
   } finally {
     show($("#check-progress"), false);
+    show($("#last-checked"), true);
     show(check, true);
+    await get(`/api/players/${playerId}`).then(({ player }) => lastChecked(player.last_checked_at), () => {});
   }
 }
 
 check.addEventListener("click", () =>
   busy(check, async () => {
     $("#update-notice").replaceChildren();
-    $("#last-checked").textContent = `Asking ${site}.`;
     try {
       const { job } = await post(ofPlayer("update"));
       watch(job);
     } catch (error) {
       const fix = error.code === "engine_missing" ? el("a", { href: "/settings", text: "Open Settings" }) : null;
       $("#update-notice").replaceChildren(el("p", { class: "notice bad" }, `${error.message} `, fix));
-      $("#last-checked").textContent = `Games last checked ${ago(lastChecked)}.`;
     }
   }),
 );
@@ -196,7 +197,7 @@ function start() {
 start();
 get("/api/jobs")
   .then(({ jobs }) => {
-    const mine = jobs.find((job) => job.player_id === Number(document.body.dataset.playerId));
+    const mine = jobs.find((job) => job.player_id === playerId);
     if (mine) watch(mine);
   })
   .catch(() => {});

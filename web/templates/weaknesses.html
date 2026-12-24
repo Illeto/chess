@@ -4,5 +4,10 @@
 <h1>Weaknesses</h1>
 <p class="lead" id="intro"></p>
 <ol class="ranking" id="ranking"></ol>
+<section id="repeats" hidden>
+  <h2>Opening mistakes you repeat</h2>
+  <p class="quiet">Openings are looked up in more of your recent games than the ones in your list, so the numbers can be higher.</p>
+  <ul class="repeats" id="repeat-list"></ul>
+</section>
 {% endblock %}
 {% block scripts %}<script type="module" src="{{ url_for('static', filename='weaknesses.js') }}"></script>{% endblock %}

@@ -38,10 +38,12 @@ _FINDING_COLUMNS = ", ".join(
     f"{f.name} {_SQL_TYPES.get(str(f.type), 'TEXT')}" for f in dataclass_fields(MoveFinding)
 )
 
+# AUTOINCREMENT: the id of something removed is never given out again, so a page or an analysis
+# that still holds it finds nothing instead of somebody else's data.
 _SCHEMA_V1 = (
     """
     CREATE TABLE players (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         site TEXT NOT NULL,
         username TEXT NOT NULL,
         username_key TEXT NOT NULL,
@@ -53,7 +55,7 @@ _SCHEMA_V1 = (
     """,
     """
     CREATE TABLE games (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
         game_key TEXT NOT NULL,
         site TEXT NOT NULL,
@@ -87,7 +89,7 @@ _SCHEMA_V1 = (
     # links to it stay valid.
     f"""
     CREATE TABLE findings (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
         player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
         position_key TEXT NOT NULL,
@@ -100,7 +102,7 @@ _SCHEMA_V1 = (
     "CREATE INDEX idx_findings_category ON findings(player_id, category)",
     """
     CREATE TABLE repeats (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
         position_key TEXT NOT NULL,
         move_uci TEXT NOT NULL,
@@ -115,7 +117,7 @@ _SCHEMA_V1 = (
     """,
     """
     CREATE TABLE cards (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
         position_key TEXT NOT NULL,
         fen TEXT NOT NULL,
@@ -151,7 +153,7 @@ _SCHEMA_V1 = (
     "CREATE INDEX idx_cards_due ON cards(player_id, active, due)",
     """
     CREATE TABLE attempts (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
         player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
         ts REAL NOT NULL,
@@ -169,7 +171,7 @@ _SCHEMA_V1 = (
     "CREATE INDEX idx_attempts_card ON attempts(card_id, ts)",
     """
     CREATE TABLE playouts (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
         game_id INTEGER NOT NULL UNIQUE REFERENCES games(id) ON DELETE CASCADE,
         fen TEXT NOT NULL,
@@ -198,7 +200,10 @@ _SCHEMA_V1 = (
 
 # One entry per schema version, each a sequence of statements. Never edit a released entry;
 # append the statements that turn the previous version into the next.
-MIGRATIONS: List[Sequence[str]] = [_SCHEMA_V1]
+MIGRATIONS: List[Sequence[str]] = [
+    _SCHEMA_V1,
+    ("ALTER TABLE players ADD COLUMN checked_at REAL",),
+]
 
 
 def position_key(fen: str) -> str:
@@ -355,6 +360,11 @@ class Library:
                 "SELECT * FROM players WHERE site = ? AND username_key = ?", (site, key)
             ).fetchone()
         return _public_player(row)
+
+    def mark_checked(self, player_id: int) -> None:
+        """The site was asked for new games just now, whether or not there were any."""
+        with self.write() as con:
+            _update(con, "players", player_id, {"checked_at": time.time()})
 
     def remove_player(self, player_id: int) -> None:
         """Delete a player with all games, cards and practice history."""
@@ -663,6 +673,11 @@ class Library:
     def stats(self, player_id: int, now: Optional[float] = None) -> dict:
         """Totals with their sample sizes.
 
+        ``attempts`` counts first tries: one per position and day, so the second look at a
+        position that was just explained does not make the result look better. ``cards``
+        leaves out Lichess puzzles that were never shown, or asking for more practice would
+        make the mastered part shrink.
+
         ``winning_positions`` counts won games plus games where a clearly winning position
         was let slip. Whether a won game ever looked clearly winning is not stored, so the
         rate describes games, not positions.
@@ -699,7 +714,8 @@ class Library:
             ).fetchall()
             c = con.execute(
                 f"""
-                SELECT COUNT(*) AS total, COALESCE(SUM(due IS NOT NULL), 0) AS seen,
+                SELECT COALESCE(SUM(source != 'lichess' OR due IS NOT NULL), 0) AS total,
+                    COALESCE(SUM(due IS NOT NULL), 0) AS seen,
                     COALESCE(SUM(due <= ?), 0) AS due, COALESCE(SUM({MASTERED_SQL}), 0) AS mastered
                 FROM cards WHERE player_id = ? AND active = 1
                 """,
@@ -709,7 +725,8 @@ class Library:
                 "SELECT COUNT(*) AS n, COALESCE(SUM(correct), 0) AS correct, "
                 "COALESCE(SUM(day = ?), 0) AS today, "
                 "COALESCE(SUM(day = ? AND correct), 0) AS correct_today "
-                "FROM attempts WHERE player_id = ?",
+                "FROM attempts a WHERE player_id = ? AND NOT EXISTS (SELECT 1 FROM attempts b "
+                "WHERE b.card_id = a.card_id AND b.day = a.day AND b.id < a.id)",
                 (today, today, player_id),
             ).fetchone()
             days = {

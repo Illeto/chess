@@ -3,7 +3,7 @@
 import { get, ofPlayer, page } from "./api.js";
 import { lineChart } from "./charts.js";
 import { $, count, day, el, load } from "./ui.js";
-import { comparison } from "./words.js";
+import { comparison, nextPlayout } from "./words.js";
 
 const form = $("#filters");
 const rate = (value) => value.toFixed(value >= 10 ? 0 : 1);
@@ -71,21 +71,25 @@ function charts(trend) {
   ];
 }
 
-function facts({ winning_positions: winning }) {
+function facts({ winning_positions: winning }, playouts) {
   if (winning.games < 5) return [];
+  const next = nextPlayout(playouts);
   return [
     el("h2", { text: "Bringing wins home" }),
     el("p", { text: `You won ${winning.won} of the ${winning.games} games in which you won or were clearly winning at some point. ${winning.let_slip ? `The other ${winning.let_slip} got away.` : "None got away."}` }),
-    winning.let_slip > 0 && el("p", null, el("a", { class: "button", href: `${page("today")}#notes`, text: "Play one again" })),
+    next && el("p", null, el("a", { class: "button", href: page(`playouts/${next.id}`), text: `Play the one against ${next.opponent} again` })),
   ].filter(Boolean);
 }
 
 async function draw() {
   const time = form.time_class.value;
-  const { stats, trend } = await get(ofPlayer(`progress${time ? `?time_class=${time}` : ""}`));
+  const [{ stats, trend }, { playouts }] = await Promise.all([
+    get(ofPlayer(`progress${time ? `?time_class=${time}` : ""}`)),
+    get(ofPlayer("playouts")),
+  ]);
   $("#habit").replaceChildren(...habit(stats));
   $("#charts").replaceChildren(...charts(trend));
-  $("#facts").replaceChildren(...facts(stats));
+  $("#facts").replaceChildren(...facts(stats, playouts));
 }
 
 form.addEventListener("submit", (event) => event.preventDefault());

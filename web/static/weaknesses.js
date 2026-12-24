@@ -2,8 +2,8 @@
 
 import { get, ofPlayer, page } from "./api.js";
 import { thumbnail } from "./board.js";
-import { $, busy, count, day, el, load, spoken, squares } from "./ui.js";
-import { costWords } from "./words.js";
+import { $, busy, count, day, el, load, show, spoken, squares } from "./ui.js";
+import { costWords, repeatWords } from "./words.js";
 
 const MOST_SQUARES = 30;
 const PHASES = { opening: "the opening", middlegame: "the middle of the game", endgame: "the endgame" };
@@ -74,8 +74,32 @@ function practiceSize({ category, progress }) {
   return own > 0 ? count(Math.min(10, own), "position") : "";
 }
 
+/** One opening mistake. The better move is only shown when asked for. */
+function repeated(repeat) {
+  const picture = el("div", null, thumbnail(repeat.fen, repeat.side));
+  const way = el("div", { class: "actions" });
+  if (repeat.card_id) {
+    way.append(el("a", { class: "button small", href: page(`practice?card=${repeat.card_id}&from=${encodeURIComponent(page("weaknesses"))}`), text: "Find a better move" }));
+  } else {
+    const better = el("button", { type: "button", class: "button small", text: "Show a better move" });
+    better.addEventListener("click", () =>
+      busy(better, async () => {
+        const { best } = (await get(ofPlayer(`repeats/${repeat.id}`))).repeat;
+        picture.replaceChildren(thumbnail(repeat.fen, repeat.side, best.uci));
+        way.replaceChildren(el("p", { text: `${best.san} is better: ${spoken(best.san)}.` }));
+      }).catch((error) => way.append(el("p", { class: "notice bad", text: error.message }))));
+    way.append(better);
+  }
+  return el("li", { class: "repeat" }, picture, el("div", null, el("p", { text: repeatWords(repeat) }), way));
+}
+
 load($("#ranking"), async () => {
-  const { games, weaknesses } = await get(ofPlayer("weaknesses"));
+  const [{ games, weaknesses }, { repeats }] = await Promise.all([
+    get(ofPlayer("weaknesses")),
+    get(ofPlayer("repeats")),
+  ]);
+  show($("#repeats"), repeats.length > 0);
+  $("#repeat-list").replaceChildren(...repeats.map(repeated));
   if (!weaknesses.length) {
     $("#intro").textContent = games
       ? `No big mistakes in ${count(games, "game")}. Check for new games on the Today page.`

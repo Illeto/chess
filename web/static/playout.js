@@ -55,7 +55,7 @@ function render() {
       el("p", { text: `This is your game against ${opponent}${when ? ` of ${when}` : ""}. It got away. Can you bring it home this time?` }),
       el("p", { class: "quiet", text: `Checkmate wins, and so does being far ahead after ${GOAL} moves. You can take back one move.${before}` }),
     );
-    actions(button(tries ? "Try again" : "Start", begin, "primary"), link);
+    actions(button(tries ? "Try again" : "Start", begin, "primary"), state.take_back && button("Take back", takeBack), link);
     return;
   }
   if (state.finished) {
@@ -69,7 +69,7 @@ function render() {
     const again = button(won ? "Play it again" : "Try again", begin, won ? "" : "primary");
     actions(
       !won && again,
-      state.can_take_back && status !== "given_up" && button("Take back", takeBack),
+      state.take_back && button("Take back", takeBack),
       won && el("a", { class: "button primary", href: page("today"), text: "Back to Today" }),
       won && again,
       link,
@@ -87,7 +87,7 @@ function render() {
   );
   board.ask(state.legal, play);
   typed.open(document.activeElement === document.body && document.body.dataset.keyboard === "1");
-  actions(state.can_take_back && last?.before && button("Take back", takeBack), button("Stop", giveUp));
+  actions(state.take_back && button("Take back", takeBack), button("Stop", giveUp));
 }
 
 /** What went wrong, with the server's state to go on from. */
@@ -121,16 +121,13 @@ async function giveUp() {
 
 /** The last pair of moves goes back; the server learns of it with the next move. */
 async function takeBack() {
-  const keep = state.history.slice(0, Math.floor((state.history.length - 1) / 2) * 2);
-  const before = last.before;
-  state = { ...state, ...before, history: keep, can_take_back: false, finished: false, status: "playing" };
+  state = { ...state, ...state.take_back, take_back: null, finished: false, status: "playing" };
   last = null;
   await showBoard(true);
   render();
 }
 
 async function play(move) {
-  const before = { fen: state.fen, legal: state.legal, moves_played: state.moves_played };
   board.stop();
   typed.close();
   actions();
@@ -138,7 +135,7 @@ async function play(move) {
   panel.classList.add("checking");
   try {
     const result = await post(`${path}/move`, { move, history: state.history });
-    last = { ...result, before };
+    last = result;
     state = { ...state, ...result };
     if (result.reply) {
       await pause(350);

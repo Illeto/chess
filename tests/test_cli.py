@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import chess
+import chess.engine
 
 import blunder_lab as cli
 from blab import __version__, analysis, engine_install
@@ -143,6 +144,20 @@ class SolveCommandTests(LibraryCase):
         self.assertNotIn("Qxf7", self.solve("skip\n"))
         self.assertEqual(self.lib.attempts(self.player), [])
         self.assertIn("Best was Qxf7#", self.solve("show\nquit\n"))
+
+    def test_an_engine_crash_leaves_the_saved_move(self) -> None:
+        path = self.home / "puzzles.csv"
+        analysis.write_findings_csv([make_finding()], path)
+        for more in ([], ["--puzzles", str(path)]):
+            engine = mock.Mock(options={})
+            engine.analyse.side_effect = chess.engine.EngineTerminatedError("gone")
+            with self.subTest(more=more), mock.patch.object(
+                engine_install, "resolve_engine", lambda explicit=None: Path("x")
+            ), mock.patch.object(chess.engine.SimpleEngine, "popen_uci", return_value=engine):
+                code, text = run("solve", "--size", "1", *more, typed="Qh4\nQxf7#\nquit\n")
+            self.assertEqual(code, 0, text)
+            self.assertIn("Qh4: Not the move we were looking for.", text)
+            self.assertIn("Qxf7#: The best move.", text)
 
     def test_choosing_a_player(self) -> None:
         self.assertIn("Practice for sample_player", self.solve("quit\n", "--player", "SAMPLE_player"))

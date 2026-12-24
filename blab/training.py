@@ -42,6 +42,10 @@ LICHESS_CATEGORIES = 3  # how many weaknesses share the Lichess part of a sessio
 # Which of the current three biggest weaknesses gives the next new own position: 2:1:1.
 OWN_MIX = (0, 1, 0, 2)
 
+# Repeated opening moves cost at least 10 points. Several other moves are usually fine that
+# early, so a card for one accepts more than other cards do, except the repeated move itself.
+REPEAT_TOLERANCE = 7.5
+
 PLAYOUT_MOVES = 10
 PLAYOUT_WIN_CP = 800
 PLAYOUT_BIG_DROP = 15.0  # win-chance points
@@ -199,11 +203,12 @@ def _fill_queue(
 ) -> List[list]:
     """Add cards up to ``target``: due, then new own positions, then Lichess puzzles."""
     finished = _finished_ids(lib, player_id, entries, now)
+    tired = _missed_enough(lib, player_id, now)
     chosen = [int(e[0]) for e in entries]
     entries = list(entries)
 
     def add(ids: Sequence[int], most: Optional[int] = None) -> None:
-        for card_id in ids[:most]:
+        for card_id in [i for i in ids if i not in tired][:most]:
             if len(entries) >= target:
                 return
             if card_id in chosen:
@@ -277,6 +282,17 @@ def _mix(groups: List[List[int]]) -> List[int]:
         for turn in OWN_MIX:
             if turn < len(current) and current[turn]:
                 order.append(current[turn].pop(0))
+
+
+def _missed_enough(lib: Library, player_id: int, now: float) -> set:
+    """Cards missed so often today that they wait for another day."""
+    with lib.read() as con:
+        rows = con.execute(
+            "SELECT card_id FROM attempts WHERE player_id = ? AND day = ? AND correct = 0 "
+            "GROUP BY card_id HAVING COUNT(*) >= ?",
+            (player_id, local_day(now), MAX_MISSES_PER_DAY),
+        ).fetchall()
+    return {row[0] for row in rows}
 
 
 def _finished_ids(lib: Library, player_id: int, entries: List[list], now: float) -> set:
@@ -541,7 +557,8 @@ def position(
 
     Asking for step 0 starts a new showing once the last one is over. A reload in the middle
     of a showing continues it, so a hint or a wrong try is not forgotten. ``again`` starts a
-    new one anyway: for a card that was skipped after a miss and now comes back in the queue.
+    new one for a card that was left after a miss and now comes back in the queue, but a
+    reload of that second look continues it too.
     """
     now = time.time() if now is None else now
     with lib.write() as con:
@@ -549,7 +566,8 @@ def position(
         if step == 0:
             state = card["showing_state"]
             due_again = state == "missed" and card["due"] is not None and card["due"] <= now
-            if state in ("", "done") or due_again or (again and state == "missed"):
+            back = again and state == "missed" and _came_back(con, card, now)
+            if state in ("", "done") or due_again or back:
                 _open_showing(con, card)
         step = _check_step(card, step)
     board = _board_at(card, step)
@@ -563,6 +581,19 @@ def position(
         "check": board.is_check(),
         "context": _context(lib, card),
     }
+
+
+def _came_back(con, card: dict, now: float) -> bool:
+    """Was the card left after its latest miss, rather than reloaded? Yes if it was the first
+    miss today, as that showing was opened without ``again``, or if another card came after it.
+    """
+    today, others = con.execute(
+        "SELECT COALESCE(SUM(card_id = :card AND day = :day), 0), "
+        "COALESCE(SUM(id > (SELECT MAX(id) FROM attempts WHERE card_id = :card)), 0) "
+        "FROM attempts WHERE player_id = :player",
+        {"card": card["id"], "day": local_day(now), "player": card["player_id"]},
+    ).fetchone()
+    return today == 1 or others > 0
 
 
 def _context(lib: Library, card: dict) -> dict:
@@ -612,12 +643,18 @@ def hint(lib: Library, card_id: int, step: int = 0, now: Optional[float] = None)
     board = _board_at(card, step)
     square = chess.Move.from_uci(_solution(card)[2 * step]).from_square
     piece = chess.piece_name(board.piece_type_at(square) or chess.PAWN)
-    label = CATEGORY_LABELS.get(card["category"], "")
+    text = f"Look at your {piece} on {chess.square_name(square)}."
+    theme = ""
+    if card["source"] == "lichess":
+        skill = puzzledb.skill(card["themes"])
+        text += f" {skill.hint}" if skill.hint else ""
+    elif card["category"] != "positional_other":
+        theme = CATEGORY_LABELS.get(card["category"], "")
     return {
         "square": chess.square_name(square),
         "piece": piece,
-        "text": f"Look at your {piece} on {chess.square_name(square)}.",
-        "theme": "" if card["category"] == "positional_other" else label,
+        "text": text,
+        "theme": theme,
         "recorded": recorded,
     }
 
@@ -658,7 +695,8 @@ def answer(
     played = parse_move(board, move)
     solution = _solution(card)
     stored = solution[2 * step]
-    grade = _grade(card, board, played, stored, engine, limit or DEFAULT_LIMIT)
+    repeat = lib.repeat(card["repeat_id"]) if card["source"] == "repeat" else None
+    grade = _grade(card, repeat, board, played, stored, engine, limit or DEFAULT_LIMIT)
     last_step = step + 1 >= _moves_asked(card)
     done = grade.correct and (last_step or played.uci() != stored)
 
@@ -728,6 +766,7 @@ def answer(
 
 def _grade(
     card: dict,
+    repeat: Optional[dict],
     board: chess.Board,
     move: chess.Move,
     stored: str,
@@ -736,6 +775,8 @@ def _grade(
 ) -> scoring.Grade:
     """Own positions accept anything as good as the stored move. Lichess puzzles have one
     right answer by construction, except that every immediate checkmate is right."""
+    if repeat and move.uci() != repeat["move_uci"]:
+        return scoring.grade_move(board, move, stored, engine, limit, REPEAT_TOLERANCE)
     if card["source"] != "lichess" or move.uci() == stored:
         return scoring.grade_move(board, move, stored, engine, limit)
     after = board.copy(stack=False)
@@ -758,16 +799,19 @@ def _answer_sheet(lib: Library, card: dict, step: int) -> dict:
     for longer in ((finding or {}).get("pv_uci"), (repeat or {}).get("line_uci")):
         if longer and longer.split()[: len(line.split())] == line.split():
             line = longer
+    category, label = card["category"], CATEGORY_LABELS.get(card["category"], card["category"])
+    if card["source"] == "lichess":  # what it trains is not always what it asks for
+        category, label, _hint = puzzledb.skill(card["themes"])
     sheet = {
         "best_san": best_san,
         "best_uci": _solution(card)[2 * step],
         "start_fen": card["fen"],
         "line": line_steps(card["fen"], line),
         "note": _note(card, finding, repeat),
-        "habit": _habit(card["category"]),
+        "habit": _habit(category),
         "url": card["url"],
-        "category": card["category"],
-        "category_label": CATEGORY_LABELS.get(card["category"], card["category"]),
+        "category": category,
+        "category_label": label,
     }
     if card["source"] == "own" and finding:
         sheet["played_san"] = finding["your_move_san"]
@@ -796,14 +840,20 @@ def line_steps(fen: str, line_uci: str) -> List[dict]:
 
 def _note(card: dict, finding: Optional[dict], repeat: Optional[dict]) -> str:
     parts = []
+    explained = notes.note(finding) if finding and card["source"] == "own" else ""
     if repeat:
+        before, after = (
+            notes.standing(repeat.get(key, 0)) for key in ("eval_before_cp", "eval_after_cp")
+        )
         parts.append(
             f"You reached this position in {repeat['times_reached']} games and played "
-            f"{repeat['move_san']} in {repeat['count']} of them. That made the "
-            f"game harder each time; {repeat['best_san']} is better."
+            f"{repeat['move_san']} in {repeat['count']} of them."
         )
-    if finding and card["source"] == "own":
-        parts.append(notes.note(finding))
+        if before != after:
+            parts.append(f"That move takes you from {before} to {after}.")
+        if repeat["best_san"] not in explained:
+            parts.append(f"{repeat['best_san']} is better.")
+    parts.append(explained)
     return " ".join(p for p in parts if p)
 
 
@@ -1022,7 +1072,8 @@ def _game_status(board: chess.Board, color: chess.Color) -> str:
 
 def _playout_message(status: str, held: bool, big_drop: bool, take_back: bool, san: str) -> str:
     if status == "won":
-        return "You kept the win. Well played." if held else "You won it this time."
+        # Not "you kept the win": it may have been lost and won back on the way.
+        return "You are clearly winning now. Well played." if held else "You won it this time."
     texts = {"drawn": "This one ends in a draw.", "lost": "This one is lost."}
     text = texts.get(status, "")
     if big_drop and not text:

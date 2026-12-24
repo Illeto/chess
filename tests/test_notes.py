@@ -38,6 +38,10 @@ class VerdictTests(unittest.TestCase):
         self.assertIn("forced checkmate, now you are losing", notes.verdict(values(99_998, -400)))
         self.assertIn("still winning", notes.verdict(values(99_998, 900)))
         self.assertIn("getting checkmated", notes.verdict(values(0, -99_998)))
+        self.assertEqual(
+            notes.verdict(values(99_992, -99_999)),
+            "You had a forced checkmate, now you are getting checkmated.",
+        )
 
     def test_stored_win_chances_as_text(self) -> None:
         row = {"win_before": "80.1", "win_after": "20.0", "eval_before_cp": "", "eval_after_cp": ""}
@@ -105,6 +109,37 @@ class NoteTests(unittest.TestCase):
         text = notes.punishment(board, chess.Move.from_uci("d1d2"), reply, -900)
         self.assertEqual(text, "This lets Black win your queen on d2 for a rook.")
         self.assertEqual(notes.punishment(board, chess.Move.from_uci("e1f1"), [], 0), "")
+
+    def punish(self, fen, move, reply):
+        line = [chess.Move.from_uci(uci) for uci in reply.split()]
+        return notes.punishment(chess.Board(fen), chess.Move.from_uci(move), line, -400)
+
+    def test_punishment_only_names_what_falls_now_or_next(self) -> None:
+        fen = "r3k3/p6p/8/4N3/8/8/P5PP/6K1 w - - 0 1"
+        self.assertEqual(
+            self.punish(fen, "g1f1", "a8b8 g2g3 b8b5 g3g4 b5e5 h2h3 e8d8"), ""
+        )
+        self.assertEqual(
+            self.punish(fen, "g1f1", "a8b8 g2g3 b8e8 g3g4 e8e5 h2h3 e8d8"), ""
+        )
+        fen = "4k3/8/8/1r2N3/8/8/P5PP/6K1 w - - 0 1"
+        self.assertEqual(
+            self.punish(fen, "g1f1", "b5e5 h2h3 e8d8"), "This lets Black win your knight on e5."
+        )
+        fen = "1r2k3/8/8/4N3/8/8/P5PP/6K1 w - - 0 1"
+        self.assertEqual(
+            self.punish(fen, "g1f1", "b8b5 g2g3 b5e5 h2h3 e8d8"),
+            "This lets Black play Rb5 and then win your knight on e5.",
+        )
+
+    def test_a_small_piece_is_not_won_for_a_bigger_one(self) -> None:
+        fen = "rnb1k1nr/p3q1bp/2p5/1p2p1N1/2B1P1p1/3P4/PPP2PPP/RNBQK2R w KQkq - 0 1"
+        text = self.punish(fen, "g5f7", "b5c4 f7h8 g7h8 e1g1 g8f6")
+        self.assertEqual(text, "This lets Black win a knight and a bishop for a rook.")
+
+    def test_no_note_says_that_nothing_was_lost(self) -> None:
+        for case in CASES:
+            self.assertNotIn("not cost material", notes.note(finding(case)))
 
 
 class ConceptTests(unittest.TestCase):

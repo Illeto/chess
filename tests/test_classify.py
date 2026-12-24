@@ -92,6 +92,15 @@ class RuleTests(unittest.TestCase):
         result = run(fen, "g2g3", best="g2g4 a8a1 e1e2", reply="a8a1 e1e2", after=-900)
         self.assertEqual(result.category, "positional_other")
 
+    def test_what_falls_far_down_the_line_gives_no_label(self) -> None:
+        # The knight on e5 only falls after four more moves: a deeper search may see it live.
+        fen = "r3k3/p6p/8/4N3/8/8/P5PP/6K1 w - - 0 1"
+        line = "a7a6 g2g3 a8b8 g3g4 b8b5 h2h3 b5e5 h3h4 e8d8"
+        result = run(fen, "g1f1", best="g1f2", reply=line, after=-300)
+        self.assertEqual((result.category, result.lost_piece), ("positional_other", ""))
+        near = run(fen, "g1f1", best="g1f2", reply="a8b8 g2g3 b8b5 g3g4 b5e5 h2h3 e8d8")
+        self.assertEqual((near.category, near.lost_square), ("hung_piece", "e5"))
+
     def test_mate_from_a_lost_position_is_not_walking_into_mate(self) -> None:
         fen = "r5k1/5ppp/8/8/8/8/5PPP/N5K1 w - - 0 1"
         lost = run(fen, "a1b3", "g2g3", "a8a1 b3a1", before=-900, after=-99_999)

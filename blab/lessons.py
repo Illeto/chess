@@ -73,7 +73,7 @@ CATEGORY_CONCEPTS: Dict[str, Dict[str, str]] = {
         "habit": "Which pawns does this move leave alone?",
     },
     "positional_other": {
-        "what": "Your position got worse, although no piece was lost straight away.",
+        "what": "Your position got worse, although nothing was clearly lost within a move or two.",
         "why": "These moves often use up time, leave a piece doing nothing, or make the king less safe. They are harder to see than a lost piece, so work on the other mistakes first.",
         "fix": "In the opening, bring out your knights and bishops and castle. Later, find your least useful piece and give it a better square.",
         "habit": "Which of my pieces is doing the least?",

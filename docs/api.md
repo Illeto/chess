@@ -28,6 +28,7 @@ games in `tests/fixtures/`; long lists are cut short with `...`.
   | `engine_missing` | 409 | install the engine first |
   | `engine_ready` | 409 | it is installed already |
   | `too_big` | 413 | upload over 20 MB |
+  | `engine_stuck` | 503 | the engine is installed but does not answer |
   | `bug` | 500 | ours |
 
 * **Answers stay on the server** until the player has moved or asked. Lists of mistakes and
@@ -36,7 +37,7 @@ games in `tests/fixtures/`; long lists are cut short with `...`.
   player clicks something like "Show the better move".
 * **Links**: `url` is an http or https address, or `""`. Show no link for `""`.
 * Dates are `YYYY-MM-DD` (`????-??-??` if a PGN has none). `created_at`, `finished_at`,
-  `last_ts` and `last_analyzed_at` are seconds since 1970.
+  `last_ts` and `last_checked_at` are seconds since 1970.
 * `side` is `"white"` or `"black"`. Moves are sent in two ways: `san` (`Nf3`) and `uci`
   (`g1f3`, `e7e8q`). `fen` next to a move is the board **after** it.
 * `win_before`, `win_after`, `win_chance`: the player's own winning chances, 0 to 100.
@@ -89,7 +90,7 @@ can pick up its progress. `puzzles.source` is `starter` (included) or `full` (do
       "can_update": true,
       "games": 4,
       "due": 0,
-      "last_analyzed_at": 1798096515.5612075
+      "last_checked_at": 1798096515.5612075
     }
   ],
   "jobs": []
@@ -99,7 +100,7 @@ can pick up its progress. `puzzles.source` is `starter` (included) or `full` (do
 ### `POST /api/engine/install`
 
 Downloads Stockfish (about 80 MB) as a job of kind `engine`. 202 with the job, in the same
-form as when adding a player.
+form as when adding a player. `{"again": true}` replaces one that is there but does not work.
 
 ### `POST /api/puzzles/download`
 
@@ -111,7 +112,8 @@ that are there keep working meanwhile. When it is done, `result` is `{"puzzles":
 ### `GET /api/players`, `GET /api/players/<id>`
 
 `{"players": [...]}` or `{"player": {...}}`. `due` counts positions that are due for review.
-`can_update` is false for a player whose games came from a file.
+`can_update` is false for a player whose games came from a file. `last_checked_at` is when the
+site was last asked for new games, also if there were none.
 
 ```json
 {
@@ -124,7 +126,7 @@ that are there keep working meanwhile. When it is done, `result` is `{"puzzles":
     "can_update": true,
     "games": 4,
     "due": 0,
-    "last_analyzed_at": 1798096515.5612075
+    "last_checked_at": 1798096515.5612075
   }
 }
 ```
@@ -137,14 +139,19 @@ Get a player's games and analyse the new ones. Also for a player who exists alre
 |---|---|
 | `username` | required; a pasted profile address works too |
 | `site` | `chesscom` (default), `lichess`, or `pgn` for a name in a PGN file |
-| `max_games` | 1 to 500, default 25: the newest ones |
+| `max_games` | 1 to 500, default 25: the newest ones; of a file, the newest that are not stored yet |
 | `time_class` | leave out for all |
 | `thoroughness` | `quick`, `normal` (default), `deep` |
 | `pgn` | optional file, up to 20 MB, sent as `FormData`: use these games, download nothing |
+| `install_engine` | `true`: install the engine first if it is missing |
 
 202 with the new job. If the same player is being analysed already, 200 with that job and
 `already_running: true`. The player appears in the library once the games are found, so a
 mistyped name fails the job and leaves nothing behind.
+
+Without an engine the answer is `engine_missing`, or with `install_engine` the name is looked up
+at once (an error if there is no such player) and `engine_job` is the installation that the
+analysis waits for. It is null when the engine is there.
 
 ```json
 {
@@ -166,14 +173,15 @@ mistyped name fails the job and leaves nothing behind.
     "site": "chesscom",
     "username": "sample_player"
   },
-  "already_running": false
+  "already_running": false,
+  "engine_job": null
 }
 ```
 
 ### `POST /api/players/<id>/update`
 
 Look for new games. Takes `max_games`, `time_class` and `thoroughness`, answers like the
-above. Known games are not analysed again.
+above, without `engine_job`. Known games are not analysed again.
 
 ### `DELETE /api/players/<id>`
 
@@ -214,8 +222,9 @@ finished ones. One job:
 * `phase` while running: `fetching`, `analyzing`, `repeats` (opening habits; practice can
   start), `downloading`. `total` is 0 while it is not known. For downloads, show
   `done / total` as a percentage.
-* `seconds_left` is an estimate, null until there is one.
-* `player_id` is null until the games have been found.
+* `seconds_left` is an estimate, null until three games are finished. It never goes up.
+* `player_id` is null until the games have been found, and again if the job ended before a new
+  player had any finished game: such a player is not kept.
 
 Analyses run one after the other. Every game is saved as soon as it is finished.
 
@@ -249,8 +258,9 @@ Analyses run one after the other. Every game is saved as soon as it is finished.
 }
 ```
 
-`already_known` and `new_games` can both be used to say "nothing new". `repeats` is null when
-opening habits were not searched for.
+`already_known` and `new_games` can both be used to say "nothing new", but only if
+`failed_games` is 0: those could not be checked and are tried again next time. When the engine
+keeps crashing the job fails. `repeats` is null when opening habits were not searched for.
 
 ### `POST /api/jobs/<id>/cancel`
 
@@ -289,6 +299,8 @@ Adds another `size` positions and answers like the above. Takes `size` and `cate
 
 Show a position. Start **every** card with this call: it opens a new try. Add `?again=1` when
 the list says `again`. A reload continues the same try, so hints and misses are not forgotten.
+Only to draw a picture of it, use `?preview=1`: `{"id": 1, "fen": "...", "side": "black"}`, and
+no try is opened.
 For a later move of the same position use `?step=1`; a step not reached yet is an error.
 `moves_asked` is how many moves the player has to find. `context` for a Lichess puzzle is
 `{"source": "lichess", "seen_before": false, "rating": 812}`; for a repeated opening mistake
@@ -754,7 +766,9 @@ this arrives. `source` is `ai`, or `template` when there is no AI (then it equal
 
 `trend` has groups of ten games (`?bucket=`), oldest first; only the oldest can be smaller.
 `?time_class=` narrows the trend. `winning_positions` compares games won with games where a
-win was let slip, so describe it as games, not positions. `by_phase` has counts, not rates.
+win was let slip, so describe it as games, not positions. `attempts` and the other practice
+numbers count first tries, one per position and day. `cards` leaves out Lichess puzzles that
+were never shown. `by_phase` has counts, not rates.
 
 ```json
 {
@@ -803,7 +817,8 @@ win was let slip, so describe it as games, not positions. `by_phase` has counts,
 ### `GET /api/players/<id>/repeats`
 
 Opening mistakes made in at least two games, costliest first. Practise with `card_id` (only
-the top five have one). `win_loss` is the cost in points of winning chances.
+the top five have one). They are searched for in up to 100 recent games, so `times_reached` can be
+more than the number of games in the library. `win_loss` is the cost in points of winning chances.
 
 ```json
 {
@@ -927,20 +942,26 @@ The current state, for a reload.
     "finished": false,
     "moves_played": 1,
     "can_take_back": true,
-    "date": "2026-01-07"
+    "date": "2026-01-07",
+    "take_back": {
+      "fen": "rnbqkbnr/ppp1pppp/8/3p4/4P1Q1/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2",
+      "legal": ["a7a5", "a7a6", "b7b5", ...],
+      "history": [],
+      "moves_played": 0
+    }
   }
 }
 ```
 
-### `POST .../playouts/<playout id>/start`, `POST .../playouts/<playout id>/give-up`
+### `POST /api/players/<id>/playouts/<playout id>/start`, `POST /api/players/<id>/playouts/<playout id>/give-up`
 
 Begin a new try from `start_fen`, or end this one. Both answer like the above.
 
-### `POST .../playouts/<playout id>/move`
+### `POST /api/players/<id>/playouts/<playout id>/move`
 
 Send `{"move": "c8g4", "history": []}`: `history` is every move since `start_fen` as the
 server last gave it. Leaving out the last pair of moves takes them back, once per try while
-`can_take_back` is true. The try is won by winning the game or by still being far ahead after
+`can_take_back` is true; `take_back` is the board to show then, or null. The try is won by winning the game or by still being far ahead after
 ten moves. `result` is null until it is finished. `message` can be `""`.
 
 ```json
@@ -966,7 +987,13 @@ ten moves. `result` is null until it is finished. `message` can be `""`.
   "big_drop": false,
   "result": null,
   "held": false,
-  "message": ""
+  "message": "",
+  "take_back": {
+    "fen": "rnbqkbnr/ppp1pppp/8/3p4/4P1Q1/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2",
+    "legal": ["a7a5", "a7a6", "b7b5", ...],
+    "history": [],
+    "moves_played": 0
+  }
 }
 ```
 

@@ -1,7 +1,7 @@
 // First start, and adding a player: ask for a name, then show the work until practice is ready.
 
 import { get, post } from "./api.js";
-import { describeJob, follow, isActive, showProgress } from "./jobs.js";
+import { describeJob, failedWords, follow, isActive, showProgress, stops } from "./jobs.js";
 import { $, busy, count, day, el, icon, show } from "./ui.js";
 
 const form = $("#start-form");
@@ -39,11 +39,9 @@ form.addEventListener("submit", (event) => {
     const data = new FormData(form);
     if (fromFile()) data.set("site", "pgn");
     else data.delete("pgn");
+    data.set("install_engine", "1"); // if it is missing, and only once the name is known to be right
     try {
-      const { engine } = await get("/api/status");
-      let installing = null;
-      if (!engine.ready) installing = await startInstall();
-      const { job } = await post("/api/players", fromFile() ? data : Object.fromEntries(data));
+      const { job, engine_job: installing } = await post("/api/players", fromFile() ? data : Object.fromEntries(data));
       await work(installing, job);
     } catch (error) {
       problem(error.message);
@@ -51,15 +49,6 @@ form.addEventListener("submit", (event) => {
     }
   });
 });
-
-async function startInstall() {
-  try {
-    return (await post("/api/engine/install")).job;
-  } catch (error) {
-    if (error.code === "engine_ready") return null;
-    throw error;
-  }
-}
 
 // ---------- working ----------
 
@@ -149,7 +138,7 @@ function actions(job) {
   }
   if (!$("button", box) && isActive(job)) {
     const stop = el("button", { type: "button", class: "button plain", text: "Stop here" });
-    stop.addEventListener("click", () => busy(stop, () => post(`/api/jobs/${job.id}/cancel`)));
+    stops(stop, job);
     box.append(stop);
   }
 }
@@ -192,12 +181,14 @@ async function tick(player) {
 
 async function finished(job, gamesStage) {
   const player = job.player_id;
-  const { new_games: added = 0, big_moments: moments = 0 } = job.result || {};
+  const result = job.result || {};
+  const { new_games: added = 0, big_moments: moments = 0 } = result;
+  const failed = failedWords(result);
   if (!player) return backToForm("Stopped. Nothing was saved.");
   gamesStage.finish(
     added
-      ? `${count(added, "game")} checked, ${count(moments, "big mistake")} found.`
-      : "There were no new games to check.",
+      ? `${count(added, "game")} checked, ${count(moments, "big mistake")} found. ${failed}`.trim()
+      : failed || "There were no new games to check.",
   );
   const { cards } = await get(`/api/players/${player}/today`);
   const next = cards.length ? "practice" : "today";

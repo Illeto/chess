@@ -19,6 +19,9 @@ from blab.models import MATE_SCORE, MATE_THRESHOLD, AnalysisSettings
 CP_CLAMP = 1000
 SHORT_MATE = 3  # missing a mate this short always matters, however winning you still are
 GRADE_TOLERANCE = 5.0  # win-chance points a move may cost and still be a right answer
+MATE_LOOK_CP = 800  # this far ahead without a mate in sight, look deeper before denying one
+MATE_LOOK_DEPTH = 6
+MATE_LOOK_SECONDS = 5.0
 
 
 def win_percent(cp: int) -> float:
@@ -129,17 +132,31 @@ def _count_this_move(cp: int) -> int:
     return cp - 1 if cp >= MATE_THRESHOLD else cp
 
 
+def mate_look(
+    best_cp: int, move_cp: int, limit: Optional[chess.engine.Limit]
+) -> Optional[chess.engine.Limit]:
+    """How deep to look again when a move may still force checkmate although the search does
+    not show it; None when there is no need. With mate in one only mate now will do."""
+    if not has_short_mate(best_cp) or mate_in(best_cp) == 1 or limit is None or not limit.depth:
+        return None
+    if not MATE_LOOK_CP <= move_cp < MATE_THRESHOLD:
+        return None
+    return chess.engine.Limit(depth=limit.depth + MATE_LOOK_DEPTH, time=MATE_LOOK_SECONDS)
+
+
 def grade_move(
     board: chess.Board,
     move: chess.Move,
     best_uci: str,
     engine: Optional[chess.engine.SimpleEngine],
     limit: chess.engine.Limit,
+    tolerance: float = GRADE_TOLERANCE,
 ) -> Grade:
     """Is ``move`` a right answer here?
 
     The saved best move always is. Anything else is compared with it by searching both
-    resulting positions the same way, so the two numbers are comparable.
+    resulting positions the same way, so the two numbers are comparable. ``tolerance`` is
+    how many win-chance points it may cost.
     """
     if move not in board.legal_moves:
         return Grade(False, "That move is not legal here.", 100.0)
@@ -159,18 +176,25 @@ def grade_move(
     else:
         best_cp = score_for_color(engine.analyse(board, limit, game=object()), board.turn)[0]
 
+    short_mate = has_short_mate(best_cp)
+    deeper = mate_look(best_cp, move_cp, limit)
+    if deeper:
+        deep_cp, deep_reply = _after_move(board, move, engine, deeper)
+        if deep_cp >= MATE_THRESHOLD:
+            move_cp, reply = deep_cp, deep_reply
+
     drop = win_loss(best_cp, move_cp)
-    if has_short_mate(best_cp) and move_cp >= MATE_THRESHOLD and mate_in(best_cp) != 1:
+    if short_mate and move_cp >= MATE_THRESHOLD and mate_in(best_cp) != 1:
         return Grade(True, "Also good: this forces checkmate too.", drop)
-    if drop <= GRADE_TOLERANCE and not has_short_mate(best_cp):
+    if drop <= tolerance and not short_mate:
         return Grade(True, "Also good.", drop)
 
-    if drop > GRADE_TOLERANCE:
+    if drop > tolerance:
         verdict = _wrong(board, move, reply, move_cp)
     elif mate_in(best_cp) == 1:
         verdict = "Still winning, but there is checkmate in one move here."
     else:
-        verdict = "Still winning, but this lets a forced checkmate slip."
+        verdict = "Still winning, but there is a quicker way: a forced checkmate."
     return Grade(
         False,
         verdict,
