@@ -190,7 +190,7 @@ class BlunderLabTests(unittest.TestCase):
         self.assertIn("2 finding(s), 1 blunder(s), 1 puzzle(s)", text)
 
     def test_run_username_handles_underscores(self) -> None:
-        self.assertEqual(lab.run_username("illeto_20260101_000000"), "illeto")
+        self.assertEqual(lab.run_username("player_20260101_000000"), "player")
         self.assertEqual(lab.run_username("test_user_20260101_000000"), "test_user")
         self.assertEqual(lab.run_username("customdir"), "customdir")
 

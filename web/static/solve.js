@@ -69,6 +69,8 @@ async function load(i) {
   index = i;
   submitting = false;
   replayToken += 1;
+  // The board keeps one input handler; it must be released before re-enabling.
+  board.disableMoveInput();
   $("#result").classList.add("hidden");
   $("#next").classList.add("hidden");
   $("#done").classList.add("hidden");

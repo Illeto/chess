@@ -1,1 +1,2 @@
-chess>=1.11
+# chess 2.x drops APIs this app uses; move up deliberately.
+chess>=1.11,<2

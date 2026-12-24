@@ -480,3 +480,11 @@ body {
   .run .links { flex-wrap: wrap; }
   .profile-card { flex-wrap: wrap; }
 }
+
+/* ─── Profile summary / lesson banner ────────────────────────────────────── */
+.stat-row { display: flex; flex-wrap: wrap; gap: 24px; margin: 12px 0; }
+.stat-row b { display: block; font-size: 20px; }
+.stat-row span { font-size: 13px; color: var(--ink-2); }
+.lesson-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.lesson-grid p { margin: 0; font-size: 14px; }
+.lesson-grid b { display: block; color: var(--ink-2); }

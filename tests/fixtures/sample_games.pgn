@@ -1,0 +1,51 @@
+[Event "Sample"]
+[Site "?"]
+[Date "2026.01.01"]
+[Round "1"]
+[White "sample_player"]
+[Black "opponent"]
+[Result "1-0"]
+[TimeControl "600"]
+[WhiteElo "700"]
+[BlackElo "710"]
+
+1. Nf3 g6 2. e3 Bg7 3. d4 e6 4. Qd3 Bf6 5. h4 Bg7 6. e4 d6 7. Nc3 a6 8. Bd2 Nc6 9. a3 Bd7 10. h5 Qf6 11. h6 Bf8 12. Be3 Nd8 13. d5 Bb5 14. Nxb5 c5 15. Nbd4 Be7 16. Ne2 exd5 17. Bc1 dxe4 18. Qxe4 d5 19. Qxd5 Rc8 20. Qd1 Bd6 21. Nc3 Qe7+ 22. Be2 Rc6 23. Kf1 b6 24. Nd5 Qd7 25. Bxa6 Ne7 26. Nf6+ Kf8 27. Nxd7+ Kg8 28. Ng5 Nd5 29. Nxc5 bxc5 30. Bb5 Nb4 31. Ke1 Rb6 32. Qe2 Rxb5 33. Ne4 Be5 34. axb4 Bxb2 35. Ra8 Bg7 36. Rxd8+ Bf8 37. Nf6# 1-0
+
+[Event "Sample"]
+[Site "?"]
+[Date "2026.01.02"]
+[Round "2"]
+[White "opponent"]
+[Black "sample_player"]
+[Result "1-0"]
+[TimeControl "600"]
+[WhiteElo "700"]
+[BlackElo "710"]
+
+1. d4 Nf6 2. e3 c6 3. a3 Qc7 4. Bd2 d6 5. Nf3 g6 6. Ng5 h6 7. Nh3 Bg7 8. Ng1 Bg4 9. Ne2 c5 10. f3 Be6 11. e4 Bd5 12. exd5 Nxd5 13. c4 Nf6 14. dxc5 dxc5 15. Qc2 O-O 16. Nbc3 Rd8 17. g4 b5 18. cxb5 a6 19. a4 c4 20. Bg2 e6 21. Bf4 e5 22. b6 Kh8 23. bxc7 Nc6 24. cxd8=N Rxd8 25. Bh3 exf4 26. Nxf4 Nb4 27. Qf2 Nh7 28. Qe2 Ng5 29. Nd1 Rd3 30. Bg2 Bc3+ 31. Nxc3 Kg8 32. Qe8+ Kg7 33. O-O Kh7 34. h4 Rxf3 35. Bxf3 Nxf3+ 36. Rxf3 f5 37. Qf7+ Kh8 38. Nxg6# 1-0
+
+[Event "Sample"]
+[Site "?"]
+[Date "2026.01.03"]
+[Round "3"]
+[White "sample_player"]
+[Black "opponent"]
+[Result "*"]
+[TimeControl "600"]
+[WhiteElo "700"]
+[BlackElo "710"]
+
+1. d4 e6 2. Nf3 Bb4+ 3. c3 Be7 4. g3 d6 5. e4 a5 6. Bb5+ Kf8 7. Qe2 Bd7 8. a4 Ke8 9. e5 d5 10. Bxd7+ Kxd7 11. O-O h5 12. Kg2 Kc8 13. h4 Qd7 14. Kh2 Bd8 15. b3 Nh6 16. Bxh6 Rxh6 17. c4 Rh8 18. Na3 g6 19. Kh3 Ra6 20. Rac1 Rf8 21. Kg2 Be7 22. c5 Qe8 23. Qd2 Nc6 24. Qb2 Ra8 25. Qe2 Qd8 26. Rb1 Rg8 27. Rfd1 Nb4 28. Rbc1 g5 29. Nxg5 Bxg5 30. hxg5 Qxg5 31. Rh1 h4 32. c6 Rb8 33. Rc3 bxc6 34. Qe3 f6 35. Rh3 Kb7 36. Qxg5 Rxg5 37. Kf1 fxe5 38. gxh4 Rh5 39. dxe5 Rf8 40. Rh1 Rxe5 41. Rg3 Rh5 42. Rg4 Rff5 43. Rh3 Rfg5 44. Rxg5 Rxg5 45. hxg5 Kc8 *
+
+[Event "Sample"]
+[Site "?"]
+[Date "2026.01.04"]
+[Round "4"]
+[White "opponent"]
+[Black "sample_player"]
+[Result "1-0"]
+[TimeControl "600"]
+[WhiteElo "700"]
+[BlackElo "710"]
+
+1. Nf3 g6 2. d4 Bg7 3. e4 d5 4. exd5 c6 5. a4 Bf5 6. dxc6 Nxc6 7. Be2 Nxd4 8. Nxd4 Bxd4 9. g4 Qd5 10. f3 Bc8 11. c3 Bxg4 12. cxd4 Qa5+ 13. Nc3 Bh3 14. Rg1 Qh5 15. Qd3 Bf5 16. Qe3 Nf6 17. Qf4 Rd8 18. Be3 Ne4 19. Nxe4 Qh3 20. d5 a6 21. Nc5 Rxd5 22. Ne4 Kd8 23. Rc1 Rf8 24. Qc7+ Ke8 25. a5 Qh4+ 26. Ng3 Rh8 27. Qb8+ Rd8 28. Qe5 Qb4+ 29. Kf2 Bc2 30. Qxh8+ Kd7 31. Rgd1+ Qd4 32. Rxd4+ Ke6 33. Bc4+ Rd5 34. Bxd5+ Kd6 35. Qd8+ Kc5 36. Qb6# 1-0

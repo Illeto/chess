@@ -7,18 +7,12 @@ import argparse
 import csv
 import io
 import json
-import os
-import platform
 import random
 import re
-import shutil
-import subprocess
 import sys
-import tarfile
 import time
 import urllib.error
 import urllib.request
-import zipfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -30,17 +24,17 @@ import chess.engine
 import chess.pgn
 
 from blab import classify
+from blab import engine_install
 from blab import profile as error_profile
 from blab import progress
 from blab import puzzledb
+from blab.engine_install import resolve_engine, safe_extract_tar, safe_extract_zip  # noqa: F401
+from blab.errors import UserFacingError
 
 
 APP_NAME = "chess-blunder-lab"
 USER_AGENT = f"{APP_NAME}/0.1 (local personal analysis tool)"
 CHESSCOM_ARCHIVES_URL = "https://api.chess.com/pub/player/{username}/games/archives"
-STOCKFISH_LATEST_RELEASE_URL = (
-    "https://api.github.com/repos/official-stockfish/Stockfish/releases/latest"
-)
 MATE_SCORE = 100_000
 SCRIPT_DIR = Path(__file__).resolve().parent
 RUN_ID_STAMP_RE = re.compile(r"^(.+)_([0-9]{8}_[0-9]{6})$")
@@ -107,7 +101,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     try:
         if args.command == "install-engine":
-            install_engine(args)
+            install_engine_command(args)
             return 0
         if args.command == "analyze":
             analyze_command(args)
@@ -132,10 +126,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return 1
 
 
-class UserFacingError(RuntimeError):
-    pass
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -147,13 +137,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = subparsers.add_parser(
         "install-engine",
-        help="download an official Stockfish CLI binary into this workspace",
+        help="download an official Stockfish CLI binary",
     )
     install.add_argument(
         "--dest",
         type=Path,
-        default=Path("engines/stockfish"),
-        help="destination directory for the engine (default: engines/stockfish)",
+        default=None,
+        help="destination directory for the engine (default: ~/.blunder_lab/engines/stockfish)",
     )
     install.add_argument(
         "--force",
@@ -366,70 +356,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def install_engine(args: argparse.Namespace) -> None:
-    dest = args.dest.expanduser().resolve()
-    if dest.exists():
-        if not args.force:
-            existing = find_local_engine(dest)
-            if existing:
-                print(f"Engine already installed: {existing}")
-                return
-            raise UserFacingError(
-                f"{dest} already exists. Use --force to replace it."
-            )
-        shutil.rmtree(dest)
+def install_engine_command(args: argparse.Namespace) -> None:
+    last = [-1]
 
-    dest.mkdir(parents=True, exist_ok=True)
-    release = fetch_json(STOCKFISH_LATEST_RELEASE_URL)
-    tag = str(release.get("tag_name", "latest"))
-    asset_name = stockfish_asset_name()
-    assets = release.get("assets", [])
-    asset = next((item for item in assets if item.get("name") == asset_name), None)
-    if not asset:
-        names = ", ".join(str(item.get("name")) for item in assets)
-        raise UserFacingError(
-            f"Could not find a Stockfish asset named {asset_name!r}. "
-            f"Available assets: {names}"
-        )
+    def show(done: int, total: int) -> None:
+        percent = int(done * 100 / total) if total else 0
+        if percent // 10 != last[0]:
+            last[0] = percent // 10
+            print(f"  {percent:>3}%  {done / 1e6:.0f} MB", flush=True)
 
-    url = str(asset["browser_download_url"])
-    archive_path = dest / asset_name
-    print(f"Downloading {asset_name} from official-stockfish/Stockfish {tag}...")
-    download_file(url, archive_path)
-
-    extract_dir = dest / "extracted"
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    if archive_path.suffix == ".zip":
-        with zipfile.ZipFile(archive_path) as zf:
-            safe_extract_zip(zf, extract_dir)
-    else:
-        with tarfile.open(archive_path) as tf:
-            safe_extract_tar(tf, extract_dir)
-
-    engine = choose_engine_binary(extract_dir)
-    if not engine:
-        raise UserFacingError(f"Could not find a Stockfish binary in {archive_path}.")
-
-    engine.chmod(engine.stat().st_mode | 0o755)
-    link = dest / "stockfish"
-    if link.exists() or link.is_symlink():
-        link.unlink()
-    try:
-        link.symlink_to(engine)
-    except OSError:
-        shutil.copy2(engine, link)
-        link.chmod(link.stat().st_mode | 0o755)
-
-    remove_quarantine(link)
-    test_uci_engine(link)
-    (dest / "ENGINE.txt").write_text(
-        f"Stockfish release: {tag}\n"
-        f"Asset: {asset_name}\n"
-        f"Source: {url}\n"
-        f"Binary: {engine}\n",
-        encoding="utf-8",
-    )
-    print(f"Installed engine: {link}")
+    print(f"Setting up Stockfish ({engine_install.STOCKFISH_TAG}, about 80 MB)...")
+    engine = engine_install.install(args.dest, force=args.force, progress_cb=show)
+    print(f"Engine ready: {engine}")
 
 
 def analyze_command(args: argparse.Namespace) -> None:
@@ -552,137 +490,6 @@ def run_analysis(
     return findings, puzzles
 
 
-def resolve_engine(explicit: Optional[Path]) -> Path:
-    if explicit:
-        engine = explicit.expanduser().resolve()
-        if not engine.exists():
-            raise UserFacingError(f"Engine path does not exist: {engine}")
-        return engine
-
-    env_path = os.environ.get("STOCKFISH_EXECUTABLE")
-    if env_path:
-        engine = Path(env_path).expanduser().resolve()
-        if engine.exists():
-            return engine
-
-    which = shutil.which("stockfish")
-    if which:
-        return Path(which).resolve()
-
-    for root in local_engine_roots():
-        local = find_local_engine(root)
-        if local:
-            return local.resolve()
-
-    raise UserFacingError(
-        "No Stockfish CLI binary found. Run:\n"
-        "  python3 blunder_lab.py install-engine\n"
-        "Then run analyze again, or pass --engine /path/to/stockfish."
-    )
-
-
-def local_engine_roots() -> List[Path]:
-    roots = [Path("engines/stockfish").resolve()]
-    script_root = (SCRIPT_DIR / "engines/stockfish").resolve()
-    if script_root not in roots:
-        roots.append(script_root)
-    return roots
-
-
-def find_local_engine(root: Path) -> Optional[Path]:
-    direct = root / "stockfish"
-    if direct.exists() and os.access(direct, os.X_OK):
-        return direct
-    if not root.exists():
-        return None
-    return choose_engine_binary(root)
-
-
-def choose_engine_binary(root: Path) -> Optional[Path]:
-    candidates: List[Path] = []
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        name = path.name.lower()
-        if "stockfish" not in name:
-            continue
-        if path.suffix.lower() in {".txt", ".md", ".nnue", ".json", ".tar", ".zip"}:
-            continue
-        if sys.platform == "win32" and path.suffix.lower() != ".exe":
-            continue
-        candidates.append(path)
-
-    if not candidates:
-        return None
-
-    machine = platform.machine().lower()
-    preferred_terms = []
-    if sys.platform == "darwin" and machine in {"arm64", "aarch64"}:
-        preferred_terms = ["m1", "apple", "arm64"]
-    elif machine in {"x86_64", "amd64"}:
-        preferred_terms = ["x86-64", "x86_64"]
-
-    def score(path: Path) -> Tuple[int, int]:
-        text = str(path).lower()
-        preferred = sum(1 for term in preferred_terms if term in text)
-        return preferred, -len(path.parts)
-
-    chosen = max(candidates, key=score)
-    chosen.chmod(chosen.stat().st_mode | 0o755)
-    return chosen
-
-
-def stockfish_asset_name() -> str:
-    system = sys.platform
-    machine = platform.machine().lower()
-
-    if system == "darwin":
-        if machine in {"arm64", "aarch64"}:
-            return "stockfish-macos-m1-apple-silicon.tar"
-        return "stockfish-macos-x86-64.tar"
-    if system.startswith("linux"):
-        return "stockfish-ubuntu-x86-64.tar"
-    if system == "win32":
-        return "stockfish-windows-x86-64.zip"
-
-    raise UserFacingError(
-        f"Unsupported platform for automatic Stockfish download: {system}/{machine}. "
-        "Download Stockfish manually and pass --engine."
-    )
-
-
-def test_uci_engine(engine: Path) -> None:
-    proc = subprocess.run(
-        [str(engine)],
-        input="uci\nisready\nquit\n",
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=10,
-        check=False,
-    )
-    if proc.returncode != 0 or "uciok" not in proc.stdout or "readyok" not in proc.stdout:
-        raise UserFacingError(
-            f"Downloaded engine did not respond as UCI.\n"
-            f"stdout:\n{proc.stdout}\n"
-            f"stderr:\n{proc.stderr}"
-        )
-
-
-def remove_quarantine(path: Path) -> None:
-    if sys.platform != "darwin":
-        return
-    xattr = shutil.which("xattr")
-    if not xattr:
-        return
-    subprocess.run(
-        [xattr, "-dr", "com.apple.quarantine", str(path)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-
-
 def fetch_chesscom_sources(
     username: str,
     months: Optional[int],
@@ -767,41 +574,6 @@ def fetch_json(url: str) -> Dict[str, object]:
         raise UserFacingError(f"HTTP {exc.code} while fetching {url}") from exc
     except urllib.error.URLError as exc:
         raise UserFacingError(f"Could not fetch {url}: {exc.reason}") from exc
-
-
-def download_file(url: str, output_path: Path) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        with output_path.open("wb") as handle:
-            shutil.copyfileobj(response, handle)
-
-
-def safe_extract_tar(archive: tarfile.TarFile, dest: Path) -> None:
-    dest = dest.resolve()
-    for member in archive.getmembers():
-        target = (dest / member.name).resolve()
-        if not str(target).startswith(str(dest) + os.sep):
-            raise UserFacingError(f"Refusing unsafe tar path: {member.name}")
-        # A symlink member can redirect a later file write outside dest; the
-        # name check above cannot see that. Stockfish archives are plain files.
-        if member.issym() or member.islnk():
-            raise UserFacingError(f"Refusing tar link member: {member.name}")
-    if hasattr(tarfile, "data_filter"):
-        try:
-            archive.extractall(dest, filter="data")
-        except tarfile.FilterError as exc:
-            raise UserFacingError(f"Refusing unsafe tar member: {exc}") from exc
-    else:
-        archive.extractall(dest)
-
-
-def safe_extract_zip(archive: zipfile.ZipFile, dest: Path) -> None:
-    dest = dest.resolve()
-    for member in archive.infolist():
-        target = (dest / member.filename).resolve()
-        if not str(target).startswith(str(dest) + os.sep):
-            raise UserFacingError(f"Refusing unsafe zip path: {member.filename}")
-    archive.extractall(dest)
 
 
 def load_local_pgn(path: Path, username: str) -> List[GameSource]:
